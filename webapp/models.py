@@ -157,6 +157,7 @@ class CBO(db.Model):
     web_research_json = db.Column(db.Text, default='{}')
     web_research_verified_at = db.Column(db.DateTime, nullable=True)
     web_research_refreshed_at = db.Column(db.DateTime, nullable=True)
+    fact_audit_json = db.Column(db.Text, default='{}')
 
     # Timestamps
     last_synced = db.Column(db.DateTime, nullable=True)
@@ -512,7 +513,7 @@ class FunderPreferenceEvent(db.Model):
 
 
 class CBOActivity(db.Model):
-    """A profile highlight, story, or new-organisation event funders can follow."""
+    """A profile highlight, story, field post, or new-organisation event funders can follow."""
     __tablename__ = 'cbo_activities'
     __table_args__ = (
         db.UniqueConstraint('cbo_id', 'source_key', name='uq_cbo_activity_source'),
@@ -520,14 +521,18 @@ class CBOActivity(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     cbo_id = db.Column(db.Integer, db.ForeignKey('cbos.id'), nullable=False, index=True)
+    author_user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
     kind = db.Column(db.String(32), nullable=False, default='highlight')
     title = db.Column(db.String(255), default='')
     body = db.Column(db.Text, default='')
     source_key = db.Column(db.String(220), nullable=False, default='')
     alert_policy = db.Column(db.String(20), nullable=False, default='historical')
+    media_json = db.Column(db.Text, default='[]')
+    operational_json = db.Column(db.Text, default='{}')
     created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
 
     cbo = db.relationship('CBO', backref=db.backref('activities', lazy=True), foreign_keys=[cbo_id])
+    author = db.relationship('User', foreign_keys=[author_user_id])
 
 
 class FunderInterestAlert(db.Model):

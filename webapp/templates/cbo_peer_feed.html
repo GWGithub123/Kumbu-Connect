@@ -176,8 +176,12 @@
     return text.length > 26 ? `${text.slice(0, 24)}…` : text;
   }
 
-  function focusPost(post) {
-    if (!map || !post || post === focusedPost) {
+  function focusPost(post, options) {
+    if (!map || !post) {
+      return;
+    }
+    const closeZoom = options && options.zoom;
+    if (!closeZoom && post === focusedPost) {
       return;
     }
     const slug = post.dataset.cboSlug || '';
@@ -194,7 +198,7 @@
     if (homeZoom === null) {
       homeZoom = map.getZoom() || 6;
     }
-    const gentleZoom = Math.min(homeZoom + 0.65, 9);
+    const gentleZoom = closeZoom || Math.min(homeZoom + 0.65, 9);
     item.marker.setZIndex((google.maps.Marker.MAX_ZINDEX || 1000) + 1);
     item.marker.setLabel({
       text: tagFor(item.pin && item.pin.name),
@@ -203,12 +207,16 @@
       fontWeight: '700',
       className: 'feed-pin-label',
     });
-    if (Math.abs((map.getZoom() || 0) - gentleZoom) > 0.2) {
-      map.setZoom(gentleZoom);
-    }
     const position = item.marker.getPosition();
+    if (closeZoom && position && typeof window.kumbuFlyMap === 'function') {
+      window.kumbuFlyMap(map, position, gentleZoom);
+      return;
+    }
     if (position) {
       map.panTo(position);
+    }
+    if (Math.abs((map.getZoom() || 0) - gentleZoom) > 0.2) {
+      map.setZoom(gentleZoom);
     }
   }
 
@@ -242,6 +250,15 @@
       window.clearTimeout(scrollTimer);
       scrollTimer = window.setTimeout(() => focusPost(visiblePost()), 220);
     }, { passive: true });
+    track.addEventListener('click', event => {
+      if (event.target.closest('a, button, input, textarea, label, select')) {
+        return;
+      }
+      const post = event.target.closest('.interest-post[data-cbo-slug]');
+      if (post) {
+        focusPost(post, { zoom: 16 });
+      }
+    });
   }
 
   async function mount() {
@@ -256,6 +273,9 @@
       clickableIcons: false,
     });
     placeMarkers();
+    if (typeof window.kumbuAttachOverview === 'function') {
+      window.kumbuAttachOverview(map, canvas);
+    }
     google.maps.event.addListenerOnce(map, 'idle', frameMap);
   }
 

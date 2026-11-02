@@ -95,6 +95,7 @@ from .cbo_web_research_service import (
     refresh_stale_cbo_web_profiles,
     serialize_web_research_for_display,
 )
+from .cbo_fact_audit_service import load_fact_audit, run_fact_audit
 from .funder_personalization_service import (
     FUNDER_INTEREST_CHOICES,
     FUNDER_OUTCOME_CHOICES,
@@ -107,14 +108,19 @@ from .funder_personalization_service import (
     serialize_funder_profile,
     update_funder_profile,
 )
+from .cbo_post_service import PostInputError, posts_for_profile, publish_cbo_post
 from .funder_alert_service import (
     _serialize_comment,
     attach_feed_engagement,
     build_cbo_peer_feed,
     build_interest_highlights,
     ensure_historical_highlights,
+    fit_sentence,
     peer_search_is_direct,
     posts_for_organisations,
+    profile_avatar_url,
+    proof_point,
+    short_place,
 )
 from .openai_bookkeeping_service import BookkeepingExtractionError, extract_bookkeeping_document, refine_extracted_bookkeeping_payload
 from .profile_composition_service import build_profile_composition
@@ -379,6 +385,7 @@ def marketplace():
         highlight['can_save'] = bool(source and source.get('can_save_by_viewer'))
         highlight['saved'] = bool(source and source.get('saved_by_viewer'))
         highlight['save_url'] = url_for('main.api_toggle_saved_cbo', slug=highlight['cbo_slug']) if highlight['can_save'] else ''
+        highlight['contact_url'] = url_for('main.send_cbo_contact_message', slug=highlight['cbo_slug']) if highlight['can_save'] else ''
     attach_feed_engagement(interest_highlights, current_user)
 
     has_saved_interests = bool(
@@ -406,7 +413,6 @@ def marketplace():
         for item in map_profiles
         if item['cbo'].latitude is not None and item['cbo'].longitude is not None
     ]
-
     return render_template('marketplace.html',
                            cbo_profiles=cbo_profiles,
                            interest_directory_active=interest_directory_active,
@@ -730,7 +736,7 @@ def marketplace_messages():
             item for item in message_threads
             if int(((item.get('thread') or {}).get('id')) or 0) == int(selected_thread_id or 0)
         ),
-        None,
+        message_threads[0] if message_threads else None,
     )
 
     return render_template(
@@ -777,6 +783,8 @@ def cbo_dashboard():
         funder_layout=None,
         can_review_public_sources=True,
         web_research=serialize_web_research_for_display(load_cbo_web_research(cbo), cbo=cbo),
+        profile_posts=posts_for_profile(cbo, current_user),
+        fact_audit=load_fact_audit(cbo),
     )
 
 
@@ -794,6 +802,9 @@ def cbo_profile(slug):
     viewer_contact_thread = _serialize_contact_thread(_contact_thread_for_viewer(cbo), current_user=current_user)
     isolated_view = str(request.args.get('isolated') or '').strip().lower()
     embedded_layout = str(request.args.get('embedded') or '').strip().lower() in {'1', 'true', 'yes', 'on'}
+    preview_layout = str(request.args.get('preview') or '').strip().lower() in {'1', 'true', 'yes', 'on'}
+    if preview_layout:
+        embedded_layout = True
     if isolated_view not in {'profile', 'bookkeeping-live', 'bookkeeping-digitized'}:
         isolated_view = ''
     can_see_bookkeeping = bool(own or _has_developer_access())
@@ -867,6 +878,7 @@ def cbo_profile(slug):
         can_manage_program_photos=_can_manage_program_photos(cbo),
         isolated_view=isolated_view,
         embedded_layout=embedded_layout,
+        preview_layout=preview_layout,
         community_feedback=community_feedback,
         bookkeeping_summary=bookkeeping_summary,
         bookkeeping_offline=_bookkeeping_offline_context(cbo),
@@ -881,7 +893,49 @@ def cbo_profile(slug):
         web_research=web_research,
         bookkeeping_visible=can_see_bookkeeping,
         open_contact=str(request.args.get('contact') or '').strip().lower() in {'1', 'true', 'yes'},
+        profile_posts=posts_for_profile(cbo, current_user),
+        fact_audit=load_fact_audit(cbo) if own else {},
     )
+
+
+@main_bp.route('/cbo-inbox')
+@login_required
+def cbo_inbox():
+    if not (current_user.has_role('cbo') and current_user.cbo_id):
+        abort(403)
+    cbo = db.session.get(CBO, current_user.cbo_id)
+    if cbo is None:
+        abort(404)
+    return render_template(
+        'cbo_inbox.html',
+        cbo=cbo,
+        contact_threads=_serialize_contact_threads_for_cbo(cbo, current_user=current_user),
+        contact_post_url=url_for('main.send_cbo_contact_message', slug=cbo.slug),
+        active_thread_id=request.args.get('thread', type=int),
+    )
+
+
+@main_bp.route('/cbo/<int:cbo_id>/fact-audit', methods=['POST'])
+@login_required
+def verify_cbo_facts(cbo_id):
+    cbo = CBO.query.get_or_404(cbo_id)
+    if not (_user_owns_cbo(current_user, cbo) or _has_developer_access()):
+        abort(403)
+    try:
+        result = run_fact_audit(cbo)
+    except Exception:
+        current_app.logger.exception('Fact audit failed for CBO %s', cbo.id)
+        flash('The fact check could not be completed just now.', 'danger')
+        return redirect(url_for('main.cbo_dashboard', _anchor='fact-audit'))
+    if result.get('error'):
+        flash(result['error'], 'danger')
+    elif result.get('boosted') and result.get('badge_after') != result.get('badge_before'):
+        flash(f'Fact check finished. Data quality is now {result.get("badge_after")}.', 'success')
+    elif result.get('status') == 'empty':
+        flash(result.get('summary') or 'Nothing to check yet.', 'info')
+    else:
+        flash('Fact check finished. Open Fact check to see what public sources supported or contradicted.', 'success')
+    return redirect(url_for('main.cbo_dashboard', _anchor='fact-audit'))
 
 
 @main_bp.route('/cbo/<int:cbo_id>/web-research/refresh', methods=['POST'])
@@ -1401,6 +1455,111 @@ def upload_bookkeeping_documents(cbo_id):
 
 _PROGRAM_PHOTO_MAX_FILES = 8
 _PROGRAM_PHOTO_MAX_PER_PROGRAM = 16
+
+
+@main_bp.route('/cbo/<int:cbo_id>/posts', methods=['POST'])
+@login_required
+def create_cbo_post(cbo_id):
+    cbo = CBO.query.get_or_404(cbo_id)
+    if not _user_owns_cbo(current_user, cbo):
+        abort(403)
+
+    upload = request.files.get('photo')
+    photo = None
+    if upload and upload.filename:
+        try:
+            photo = _store_post_photo(cbo, upload)
+        except PostInputError as exc:
+            flash(str(exc), 'error')
+            return redirect(url_for('main.cbo_dashboard', _anchor='create-post'))
+        except (DocumentIngestionError, RuntimeError, OSError) as exc:
+            flash(str(exc).strip() or 'Could not store that photo.', 'error')
+            return redirect(url_for('main.cbo_dashboard', _anchor='create-post'))
+
+    try:
+        result = publish_cbo_post(
+            cbo,
+            caption=request.form.get('caption') or '',
+            fields=request.form,
+            photo=photo,
+            author_user_id=current_user.id,
+        )
+    except PostInputError as exc:
+        flash(str(exc), 'error')
+        return redirect(url_for('main.cbo_dashboard', _anchor='create-post'))
+    except Exception:
+        current_app.logger.exception('Failed to publish a field post for CBO %s', cbo.id)
+        flash('This post could not be published.', 'error')
+        return redirect(url_for('main.cbo_dashboard', _anchor='create-post'))
+
+    sections = result.get('sections') or []
+    if sections:
+        flash(f'Posted. Filed into {", ".join(sections)}.', 'success')
+    else:
+        flash('Posted. It is on your profile and in the funder marketplace.', 'success')
+    return redirect(url_for('main.cbo_dashboard', _anchor='section-posts'))
+
+
+def _store_post_photo(cbo: CBO, upload) -> dict:
+    prepared = prepare_uploaded_document(upload, max_pdf_pages=1)
+    if prepared.get('source_mime_type') == 'application/pdf':
+        raise PostInputError('Upload a photo, not a PDF.')
+    pages = prepared.get('pages') or []
+    if not pages:
+        raise PostInputError('Could not read that photo.')
+    page = pages[0]
+    stored = store_supporting_file(
+        cbo.id,
+        page.get('filename') or upload.filename or 'post-photo.jpg',
+        page['image_bytes'],
+        page.get('mime_type') or 'image/jpeg',
+        object_prefix='post_photos',
+        local_upload_dir=current_app.config.get('PROGRAM_PHOTO_UPLOAD_DIR'),
+    )
+    return {
+        'id': uuid.uuid4().hex,
+        'filename': page.get('filename') or upload.filename or 'photo',
+        'mime_type': page.get('mime_type') or 'image/jpeg',
+        'storage_backend': stored['storage_backend'],
+        'stored_path': stored['stored_path'],
+        'storage_bucket': stored.get('storage_bucket') or '',
+        'storage_object_path': stored.get('storage_object_path') or '',
+        'created_at': datetime.utcnow().isoformat(),
+    }
+
+
+@main_bp.route('/cbo/<slug>/posts/<int:activity_id>/photos/<photo_id>')
+@login_required
+def cbo_post_photo(slug, activity_id, photo_id):
+    cbo = CBO.query.filter_by(slug=slug).first_or_404()
+    activity = db.session.get(CBOActivity, activity_id)
+    if activity is None or activity.cbo_id != cbo.id:
+        abort(404)
+    try:
+        photos = json.loads(activity.media_json or '[]')
+    except (TypeError, ValueError):
+        photos = []
+    photo = next(
+        (item for item in photos if isinstance(item, dict) and str(item.get('id') or '') == str(photo_id)),
+        None,
+    )
+    if not photo or not str(photo.get('stored_path') or '').strip():
+        abort(404)
+    try:
+        file_bytes, mime_type = get_stored_file_bytes(
+            storage_backend=photo.get('storage_backend') or 'local',
+            stored_path=photo.get('stored_path') or '',
+            mime_type=photo.get('mime_type') or 'image/jpeg',
+            storage_bucket=photo.get('storage_bucket') or '',
+            storage_object_path=photo.get('storage_object_path') or '',
+        )
+    except FileNotFoundError:
+        abort(404)
+    return send_file(
+        BytesIO(file_bytes),
+        mimetype=mime_type,
+        download_name=photo.get('filename') or f'post-photo-{photo_id}',
+    )
 
 
 @main_bp.route('/cbo/<int:cbo_id>/programs/photos', methods=['POST'])
@@ -4694,8 +4853,12 @@ def _contact_redirect_target(cbo: CBO, sender_role: str, thread: CBOContactThrea
     return_to = str(request.form.get('return_to') or '').strip().lower()
     if sender_role == 'funder' and return_to == 'messages':
         return url_for('main.marketplace_messages', thread=thread.id, _anchor='message-thread-detail') if thread else url_for('main.marketplace_messages')
+    if sender_role == 'funder' and return_to == 'marketplace':
+        return url_for('main.marketplace')
     if sender_role == 'funder' and return_to == 'saved-cbos':
         return url_for('main.saved_cbos', _anchor=f'contact-{cbo.slug}')
+    if sender_role == 'cbo' and return_to == 'inbox':
+        return url_for('main.cbo_inbox', thread=thread.id) if thread else url_for('main.cbo_inbox')
     if sender_role == 'cbo' and return_to == 'developer':
         return (
             url_for('main.community_feedback_cbo_detail', cbo_id=cbo.id, thread=thread.id, _anchor='funder-messages')
@@ -8829,6 +8992,14 @@ def _build_map_pin(item: dict, ai_search_active: bool) -> dict:
     if not ai_overview and ai_search_active and ai_match:
         ai_overview = ai_match.get('qualitative_rationale', '') or '. '.join(ai_match.get('reasons', [])[:2])
 
+    funder_match = item.get('funder_match') or {}
+    place = short_place(cbo, profile)
+    overlap_count = len(funder_match.get('overlap') or [])
+    has_interests = bool(funder_match.get('has_profile_interests'))
+    proof = proof_point(profile)
+    if not proof and item.get('score'):
+        proof = f"{item['score']}/100 impact"
+
     return {
         'slug': cbo.slug,
         'name': profile.get('name', cbo.name),
@@ -8853,6 +9024,10 @@ def _build_map_pin(item: dict, ai_search_active: bool) -> dict:
         'avg_rating': feedback.get('avg_rating'),
         'responses': feedback.get('responses', 0),
         'total_revenue': round(item['total_revenue']) if item['total_revenue'] else 0,
+        'county': place,
+        'proof': proof,
+        'avatar_url': profile_avatar_url(cbo, profile),
+        'fit_line': fit_sentence(overlap_count, place) if has_interests else '',
     }
 
 
@@ -8877,7 +9052,6 @@ def _build_detailed_ai_overview_bullets(item: dict) -> list[str]:
     profile = item.get('profile') or {}
     feedback = item.get('community_feedback') or {}
     ai_match = item.get('ai_match') or {}
-    profile_name = profile.get('name', cbo.name)
 
     focus_areas = [segment.strip() for segment in (profile.get('focus_areas', cbo.focus_areas) or '').split(',') if segment.strip()]
     classifications = item.get('classifications') or []
@@ -8910,47 +9084,48 @@ def _build_detailed_ai_overview_bullets(item: dict) -> list[str]:
     focus_text = ', '.join(focus_areas[:3]) if focus_areas else ', '.join(classifications[:3])
     quote = _normalize_ai_overview_fragment(recent_quotes[0].get('quote', '')) if recent_quotes else ''
 
+    if ai_match:
+        if ai_score >= 75:
+            match_label = 'This looks like a strong overall match for the search.'
+        elif ai_score >= 45:
+            match_label = 'This looks reasonably aligned, although there are still some gaps against the full request.'
+        else:
+            match_label = 'This appears to be only a partial fit for the search based on the available signals.'
+    else:
+        match_label = 'This organisation appears in the results based on its available operational profile.'
+
+    bullets = [match_label]
+
     if reasons:
-        lead_label = 'Closest fit' if ai_score >= 75 else 'Search match' if ai_score >= 45 else 'Possible fit'
-        lead_bullet = f"{lead_label}: {reasons[0]}"
+        lead_reason = reasons[0]
+        lead_reason = lead_reason[0].lower() + lead_reason[1:] if len(lead_reason) > 1 else lead_reason.lower()
+        bullets.append(f"It stands out because {lead_reason}.")
     elif focus_text:
-        lead_bullet = f"What they do: {profile_name} focuses on {focus_text}"
+        bullets.append(f"Its work appears to center on {focus_text}, which gives it a clearer connection to the search.")
     elif tagline:
-        lead_bullet = f"CBO snapshot: {tagline}"
+        bullets.append(f"Its profile describes the work as {tagline}.")
     else:
-        lead_bullet = f"Profile signal: {profile_name} surfaced from the operating details available in the marketplace"
-
-    if tagline:
-        snapshot_bullet = f"CBO snapshot: {tagline}"
-    elif focus_text:
-        snapshot_bullet = f"What they do: {profile_name} focuses on {focus_text}"
-    elif classifications:
-        snapshot_bullet = f"Sector footprint: {profile_name} is tagged under {', '.join(classifications[:3])}"
-    else:
-        snapshot_bullet = ''
-
-    bullets = [lead_bullet, snapshot_bullet]
+        bullets.append('There is some baseline mission and operating data available, but the fit is supported by limited descriptive detail.')
 
     if impacts:
-        bullets.append(f"Operating proof: {impacts[0]}")
+        bullets.append(f"The strongest operating evidence in the profile points to {impacts[0]}.")
     elif total_revenue:
-        bullets.append(f"Operating proof: The profile reports about KSh {total_revenue:,.0f} in revenue")
+        bullets.append(f"The profile shows about KSh {total_revenue:,.0f} in revenue, which provides at least some operational evidence behind the match.")
     elif revenue_growth:
-        direction = 'up' if revenue_growth >= 0 else 'down'
-        bullets.append(f"Recent trend: Revenue is {direction} {abs(revenue_growth):.1f}% quarter over quarter")
+        bullets.append(f"Recent reporting suggests revenue changed by about {revenue_growth:.1f}%, although broader operating evidence is still limited.")
     elif focus_text:
-        bullets.append(f"Operating signal: The profile ties the work most clearly to {focus_text}")
+        bullets.append(f"The available profile mainly emphasizes {focus_text}, with lighter hard evidence elsewhere.")
 
-    if len(reasons) > 1:
-        bullets.append(f"Why else it fits: {reasons[1]}")
-    elif avg_rating is not None:
-        bullets.append(
-            f"Community signal: Rated {avg_rating}/10 from {response_count} response{'s' if response_count != 1 else ''}"
-        )
-    elif quote:
-        bullets.append(f"Community voice: \"{quote}\"")
+    if avg_rating is not None:
+        bullets.append(f"Community feedback is a useful signal here, with an average rating of {avg_rating}/10 from {response_count} response{'s' if response_count != 1 else ''}.")
     elif response_count:
-        bullets.append(f"Community signal: {response_count} community response{'s' if response_count != 1 else ''} are on file")
+        bullets.append(f"There are {response_count} community response{'s' if response_count != 1 else ''} on record, although they do not yet translate into a clear average rating.")
+    elif len(reasons) > 1:
+        extra_reason = reasons[1]
+        extra_reason = extra_reason[0].lower() + extra_reason[1:] if len(extra_reason) > 1 else extra_reason.lower()
+        bullets.append(f"A secondary reason this result surfaced is that {extra_reason}.")
+    else:
+        bullets.append('Community feedback is still thin, so this match depends more on profile and operating data than on direct public sentiment.')
 
     cleaned_bullets = []
     for bullet in bullets:

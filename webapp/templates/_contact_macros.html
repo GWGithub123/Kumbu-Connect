@@ -129,55 +129,113 @@
 
 
 {% macro render_cbo_contact_inbox(cbo, post_url, threads, anchor_id='contact-cbo', return_to='cbo', active_thread_id=None) %}
-  <section class="profile-section contact-panel contact-panel--cbo" id="{{ anchor_id }}">
-    <div class="contact-panel__section-heading">
-      <p class="contact-panel__eyebrow">Funder Inbox</p>
-      <h2>Contact Requests</h2>
-      <p>Review incoming funder messages, download files, and reply from the CBO profile.</p>
+  {% set active = namespace(thread=None) %}
+  {% for thread in threads %}
+    {% if active_thread_id and thread.id == active_thread_id %}
+      {% set active.thread = thread %}
+    {% endif %}
+  {% endfor %}
+  {% if active.thread is none and threads %}
+    {% set active.thread = threads[0] %}
+  {% endif %}
+
+  <section class="cbo-inbox" id="{{ anchor_id }}">
+    <div class="funder-workspace-hero">
+      <div>
+        <p class="funder-workspace-hero__eyebrow">Funder inbox</p>
+        <h1>Messages</h1>
+        <p>Follow-ups from funders, in one place.</p>
+      </div>
+      <div class="funder-workspace-hero__actions">
+        <span class="funder-workspace-hero__count">{{ threads|length }} open</span>
+        {% if return_to == 'inbox' %}
+          <a href="{{ url_for('main.cbo_dashboard') }}" class="btn btn-outline">My profile</a>
+          <a href="{{ url_for('main.cbo_peer_feed') }}" class="btn btn-primary">Peer feed</a>
+        {% endif %}
+      </div>
     </div>
 
-    {% if threads %}
-      <div class="contact-inbox">
-        {% for thread in threads %}
-          <details class="contact-thread-card" id="contact-thread-{{ thread.id }}"{% if active_thread_id == thread.id or (active_thread_id is none and loop.first) %} open{% endif %}>
-            <summary class="contact-thread-card__summary">
-              <span class="contact-thread-card__identity">
-                <strong>{{ thread.funder_name }}</strong>
-                {% if thread.funder_email %}
-                  <small>{{ thread.funder_email }}</small>
-                {% endif %}
-              </span>
-              <span class="contact-thread-card__meta">{{ thread.message_count }} message{{ 's' if thread.message_count != 1 else '' }} · {{ thread.last_message_at_label }}</span>
-            </summary>
-            <div class="contact-thread-card__body">
-              {{ render_contact_messages(thread.messages) }}
+    <section class="funder-workspace-empty" {% if threads %}hidden{% endif %}>
+      <h2>No conversations yet</h2>
+      <p>When a funder writes to {{ cbo.name }}, the thread will show up here.</p>
+    </section>
 
-              {% if post_url %}
-                <form method="POST" action="{{ post_url }}" enctype="multipart/form-data" class="contact-compose-form contact-compose-form--reply">
-                  <input type="hidden" name="thread_id" value="{{ thread.id }}">
-                  <input type="hidden" name="return_to" value="{{ return_to }}">
-                  <label class="contact-compose-form__field">
-                    <span>Reply</span>
-                    <textarea name="message_body" rows="4" placeholder="Share an update, answer a question, or send next steps."></textarea>
-                  </label>
-                  <label class="contact-compose-form__field">
-                    <span>Attach a file</span>
-                    <input type="file" name="attachment" accept=".pdf,.jpg,.jpeg,.png,.webp,.csv,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt">
-                  </label>
-                  <div class="contact-compose-form__actions">
-                    <button type="submit" class="btn btn-primary">Reply to {{ thread.funder_name }}</button>
-                    <span class="contact-compose-form__hint">Use the same thread for files and follow-up replies.</span>
-                  </div>
-                </form>
+    {% if threads %}
+    <div class="inbox">
+      <aside class="inbox-list" aria-label="Conversations">
+        {% for thread in threads %}
+          {% set name_parts = (thread.funder_name or 'Funder').split() %}
+          {% set mark = ((name_parts[0][:1] if name_parts else 'F') ~ (name_parts[1][:1] if name_parts|length > 1 else ''))|upper %}
+          {% set is_active = active.thread and active.thread.id == thread.id %}
+          {% if return_to == 'developer' %}
+            {% set row_url = url_for('main.community_feedback_cbo_detail', cbo_id=cbo.id, thread=thread.id, _anchor='funder-messages') %}
+          {% else %}
+            {% set row_url = url_for('main.cbo_inbox', thread=thread.id, _anchor='message-thread-detail') %}
+          {% endif %}
+          <a
+            href="{{ row_url }}"
+            class="inbox-row{% if is_active %} is-active{% endif %}"
+            {% if is_active %}aria-current="true"{% endif %}
+          >
+            <span class="inbox-row__mark" aria-hidden="true">{{ mark }}</span>
+            <span class="inbox-row__body">
+              <span class="inbox-row__top">
+                <strong translate="no">{{ thread.funder_name }}</strong>
+                <time>{{ thread.last_message_at_label.split(' at ')[0] }}</time>
+              </span>
+              {% if thread.funder_email %}
+                <span class="inbox-row__place">{{ thread.funder_email }}</span>
               {% endif %}
-            </div>
-          </details>
+              <span class="inbox-row__preview">{{ thread.last_message_preview or 'No message yet' }}</span>
+            </span>
+          </a>
         {% endfor %}
-      </div>
-    {% else %}
-      <div class="contact-thread__empty contact-thread__empty--boxed">
-        No funder messages yet. When a funder contacts this CBO, the full conversation will appear here.
-      </div>
+      </aside>
+
+      {% if active.thread %}
+        {% set thread = active.thread %}
+        <article class="inbox-thread" id="message-thread-detail">
+          <header class="inbox-thread__bar">
+            <div>
+              <h2 translate="no">{{ thread.funder_name }}</h2>
+              <p>
+                {% if thread.funder_email %}{{ thread.funder_email }} · {% endif %}
+                {{ thread.message_count }} message{{ 's' if thread.message_count != 1 else '' }}
+              </p>
+            </div>
+          </header>
+          <div class="inbox-thread__log">
+            {% if thread.messages %}
+              <div class="contact-thread contact-thread--chat">
+                {{ render_contact_messages(thread.messages, chat=true) }}
+              </div>
+            {% else %}
+              <p class="inbox-thread__empty">No messages yet.</p>
+            {% endif %}
+          </div>
+          {% if post_url %}
+            <div class="inbox-thread__composer">
+              <form method="POST" action="{{ post_url }}" enctype="multipart/form-data" class="contact-compose-form">
+                <input type="hidden" name="thread_id" value="{{ thread.id }}">
+                <input type="hidden" name="return_to" value="{{ return_to }}">
+                <label class="contact-compose-form__field">
+                  <span>Reply</span>
+                  <textarea name="message_body" rows="3" placeholder="Share an update, answer a question, or send next steps."></textarea>
+                </label>
+                <label class="contact-compose-form__field">
+                  <span>Attach a file</span>
+                  <input type="file" name="attachment" accept=".pdf,.jpg,.jpeg,.png,.webp,.csv,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt">
+                </label>
+                <div class="contact-compose-form__actions">
+                  <button type="submit" class="btn btn-primary">Reply to {{ thread.funder_name }}</button>
+                  <span class="contact-compose-form__hint">PDFs, docs, spreadsheets, images, and text files are supported.</span>
+                </div>
+              </form>
+            </div>
+          {% endif %}
+        </article>
+      {% endif %}
+    </div>
     {% endif %}
   </section>
 {% endmacro %}

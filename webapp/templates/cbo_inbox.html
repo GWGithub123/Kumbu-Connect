@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% from "_contact_macros.html" import render_cbo_contact_inbox %}
+{% block title %}Inbox — Kumbu Connect{% endblock %}
+
+{% block content %}
+<div class="container container--browse funder-workspace">
+  {{ render_cbo_contact_inbox(cbo, contact_post_url, contact_threads, anchor_id='contact-cbo', return_to='inbox', active_thread_id=active_thread_id) }}
+</div>
+{% endblock %}

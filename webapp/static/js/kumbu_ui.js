@@ -3,28 +3,76 @@
 
   /* ── Info tips ─────────────────────────────────────────────── */
   var openTip = null;
+  var hoverTip = null;
 
-  function placeTip(tip) {
+  function bubbleFor(tip) {
+    if (tip._kumbuBubble && tip._kumbuBubble.isConnected) {
+      return tip._kumbuBubble;
+    }
     var bubble = tip.querySelector('.info-tip__bubble');
+    if (bubble) {
+      tip._kumbuBubble = bubble;
+      bubble._kumbuTip = tip;
+    }
+    return bubble;
+  }
+
+  function parkBubble(tip) {
+    var bubble = tip._kumbuBubble;
     if (!bubble) {
       return;
     }
-    bubble.style.removeProperty('--tip-shift');
-    tip.classList.remove('info-tip--below');
-    var rect = bubble.getBoundingClientRect();
+    bubble.classList.remove('is-floating', 'is-below');
+    bubble.style.left = '';
+    bubble.style.top = '';
+    bubble.style.removeProperty('--arrow-left');
+    if (bubble.parentElement !== tip) {
+      tip.appendChild(bubble);
+    }
+  }
+
+  function placeTip(tip) {
+    var bubble = bubbleFor(tip);
+    var trigger = tip.querySelector('.info-tip__trigger');
+    if (!bubble || !trigger) {
+      return;
+    }
+    if (bubble.parentElement !== document.body) {
+      document.body.appendChild(bubble);
+    }
+    bubble.classList.add('is-floating');
+    bubble.classList.remove('is-below');
+    bubble.style.left = '0px';
+    bubble.style.top = '0px';
+    var bounds = bubble.getBoundingClientRect();
+    var anchor = trigger.getBoundingClientRect();
     var margin = 10;
-    var shift = 0;
-    if (rect.left < margin) {
-      shift = margin - rect.left;
-    } else if (rect.right > window.innerWidth - margin) {
-      shift = (window.innerWidth - margin) - rect.right;
+    var gap = 8;
+    var spaceAbove = anchor.top - margin;
+    var spaceBelow = window.innerHeight - anchor.bottom - margin;
+    var below = spaceAbove < bounds.height + gap && spaceBelow > spaceAbove;
+    var top = below ? anchor.bottom + gap : anchor.top - bounds.height - gap;
+    var maxTop = window.innerHeight - margin - Math.min(bounds.height, window.innerHeight - margin * 2);
+    if (top < margin) {
+      top = margin;
     }
-    if (shift) {
-      bubble.style.setProperty('--tip-shift', shift + 'px');
+    if (top > maxTop) {
+      top = Math.max(margin, maxTop);
     }
-    if (rect.top < margin + 56) {
-      tip.classList.add('info-tip--below');
+    var left = anchor.left + (anchor.width / 2) - (bounds.width / 2);
+    var maxLeft = window.innerWidth - margin - bounds.width;
+    if (left < margin) {
+      left = margin;
     }
+    if (left > maxLeft) {
+      left = Math.max(margin, maxLeft);
+    }
+    bubble.style.left = Math.round(left) + 'px';
+    bubble.style.top = Math.round(top) + 'px';
+    var arrow = (anchor.left + anchor.width / 2) - left;
+    arrow = Math.max(14, Math.min(arrow, Math.max(14, bounds.width - 14)));
+    bubble.style.setProperty('--arrow-left', arrow + 'px');
+    bubble.classList.toggle('is-below', below);
   }
 
   function closeTip(tip) {
@@ -36,8 +84,12 @@
     if (trigger) {
       trigger.setAttribute('aria-expanded', 'false');
     }
+    parkBubble(tip);
     if (openTip === tip) {
       openTip = null;
+    }
+    if (hoverTip === tip) {
+      hoverTip = null;
     }
   }
 
@@ -73,9 +125,34 @@
   }, true);
 
   document.addEventListener('mouseover', function (event) {
+    if (!window.matchMedia('(hover: hover)').matches) {
+      return;
+    }
     var tip = event.target.closest ? event.target.closest('[data-info-tip]') : null;
-    if (tip && window.matchMedia('(hover: hover)').matches) {
-      placeTip(tip);
+    if (!tip) {
+      return;
+    }
+    if (hoverTip && hoverTip !== tip && !hoverTip.classList.contains('is-open')) {
+      parkBubble(hoverTip);
+    }
+    hoverTip = tip;
+    placeTip(tip);
+  });
+
+  document.addEventListener('mouseout', function (event) {
+    var tip = event.target.closest ? event.target.closest('[data-info-tip]') : null;
+    if (!tip) {
+      return;
+    }
+    var next = event.relatedTarget;
+    if (next && tip.contains(next)) {
+      return;
+    }
+    if (hoverTip === tip) {
+      hoverTip = null;
+    }
+    if (!tip.classList.contains('is-open')) {
+      parkBubble(tip);
     }
   });
 
@@ -84,6 +161,18 @@
     if (tip) {
       placeTip(tip);
     }
+  });
+
+  document.addEventListener('focusout', function (event) {
+    var tip = event.target.closest ? event.target.closest('[data-info-tip]') : null;
+    if (!tip || tip.classList.contains('is-open')) {
+      return;
+    }
+    var next = event.relatedTarget;
+    if (next && tip.contains(next)) {
+      return;
+    }
+    parkBubble(tip);
   });
 
   document.addEventListener('keydown', function (event) {
@@ -96,11 +185,206 @@
     }
   });
 
-  window.addEventListener('scroll', function () {
+  function dismissTips() {
+    if (hoverTip && hoverTip !== openTip) {
+      parkBubble(hoverTip);
+      hoverTip = null;
+    }
     if (openTip) {
       closeTip(openTip);
     }
-  }, { passive: true });
+  }
+
+  document.addEventListener('click', function (event) {
+    var sourceButton = event.target.closest ? event.target.closest('[data-source-toggle]') : null;
+    if (sourceButton) {
+      var section = sourceButton.closest('.public-sources-section');
+      var panel = sourceButton.parentElement.querySelector('[data-source-facts]');
+      if (section && panel) {
+        var willOpen = panel.hidden;
+        section.querySelectorAll('[data-source-facts]').forEach(function (item) {
+          item.hidden = true;
+        });
+        section.querySelectorAll('[data-source-toggle]').forEach(function (item) {
+          item.classList.remove('is-active');
+        });
+        if (willOpen) {
+          panel.hidden = false;
+          sourceButton.classList.add('is-active');
+        }
+      }
+    }
+  });
+
+  document.addEventListener('click', function (event) {
+    var button = event.target.closest ? event.target.closest('[data-feed-carousel-prev], [data-feed-carousel-next]') : null;
+    if (!button) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    var root = button.closest('[data-feed-carousel]');
+    if (!root) {
+      return;
+    }
+    var slides = Array.prototype.slice.call(root.querySelectorAll('[data-feed-slide]'));
+    if (slides.length < 2) {
+      return;
+    }
+    var current = 0;
+    slides.forEach(function (slide, index) {
+      if (!slide.hidden) {
+        current = index;
+      }
+    });
+    var direction = button.hasAttribute('data-feed-carousel-next') ? 1 : -1;
+    var next = (current + direction + slides.length) % slides.length;
+    slides[current].hidden = true;
+    slides[next].hidden = false;
+    var count = root.querySelector('[data-feed-carousel-count]');
+    if (count) {
+      count.textContent = (next + 1) + ' / ' + slides.length;
+    }
+  });
+
+  window.addEventListener('scroll', dismissTips, true);
+  window.addEventListener('resize', function () {
+    if (openTip) {
+      placeTip(openTip);
+    } else if (hoverTip) {
+      placeTip(hoverTip);
+    }
+  });
+
+  window.kumbuAttachOverview = function (mainMap, anchor) {
+    if (!mainMap || !anchor || !anchor.parentElement || !window.google || !google.maps) {
+      return;
+    }
+    var inset = document.createElement('div');
+    inset.className = 'map-overview';
+    inset.setAttribute('aria-hidden', 'true');
+    anchor.parentElement.appendChild(inset);
+    var overview = new google.maps.Map(inset, {
+      center: { lat: 0.23, lng: 37.9 },
+      zoom: 5,
+      mapTypeId: 'hybrid',
+      disableDefaultUI: true,
+      gestureHandling: 'none',
+      clickableIcons: false,
+      keyboardShortcuts: false,
+      draggable: false,
+      scrollwheel: false,
+      disableDoubleClickZoom: true,
+    });
+    var kenya = new google.maps.LatLngBounds(
+      { lat: -4.72, lng: 33.91 },
+      { lat: 5.06, lng: 41.91 }
+    );
+    var dot = new google.maps.Marker({
+      map: overview,
+      clickable: false,
+      icon: {
+        path: google.maps.SymbolPath.CIRCLE,
+        scale: 6,
+        fillColor: '#ff3b30',
+        fillOpacity: 1,
+        strokeColor: '#ffffff',
+        strokeWeight: 2,
+      },
+    });
+    var framed = false;
+    var frame = 0;
+
+    function frameKenya() {
+      google.maps.event.trigger(overview, 'resize');
+      overview.fitBounds(kenya, 2);
+      framed = true;
+    }
+
+    function sync() {
+      if (frame) {
+        return;
+      }
+      frame = window.requestAnimationFrame(function () {
+        frame = 0;
+        var zoom = mainMap.getZoom() || 6;
+        var center = mainMap.getCenter();
+        var open = zoom >= 10 && !!center;
+        inset.classList.toggle('is-open', open);
+        inset.setAttribute('aria-hidden', open ? 'false' : 'true');
+        if (!open || !center) {
+          return;
+        }
+        if (!framed) {
+          frameKenya();
+        }
+        dot.setPosition(center);
+      });
+    }
+
+    mainMap.addListener('bounds_changed', sync);
+  };
+
+  var mapFlight = 0;
+
+  window.kumbuFlyMap = function (map, position, zoom) {
+    if (!map || !position) {
+      return;
+    }
+    var token = ++mapFlight;
+    var center = typeof map.getCenter === 'function' ? map.getCenter() : null;
+    var fromLat = center ? center.lat() : (typeof position.lat === 'function' ? position.lat() : position.lat);
+    var fromLng = center ? center.lng() : (typeof position.lng === 'function' ? position.lng() : position.lng);
+    var toLat = typeof position.lat === 'function' ? position.lat() : position.lat;
+    var toLng = typeof position.lng === 'function' ? position.lng() : position.lng;
+    var startZoom = (typeof map.getZoom === 'function' ? map.getZoom() : 6) || 6;
+    var targetZoom = zoom || 16;
+    var lngDelta = toLng - fromLng;
+    while (lngDelta > 180) lngDelta -= 360;
+    while (lngDelta < -180) lngDelta += 360;
+    var distance = Math.hypot(toLat - fromLat, lngDelta);
+    var duration = distance < 0.2 ? 1400 : 2400;
+    var started = performance.now();
+
+    function smoother(amount) {
+      var t = Math.max(0, Math.min(1, amount));
+      return t * t * t * (t * (t * 6 - 15) + 10);
+    }
+
+    function place(progress) {
+      var ease = smoother(progress);
+      var zoom = startZoom + (targetZoom - startZoom) * ease;
+      var remain = (1 - ease) * Math.pow(2, startZoom - zoom);
+      return {
+        center: {
+          lat: toLat - (toLat - fromLat) * remain,
+          lng: (fromLng + lngDelta) - lngDelta * remain,
+        },
+        zoom: zoom,
+      };
+    }
+
+    function tick(now) {
+      if (token !== mapFlight) {
+        return;
+      }
+      var progress = Math.min(1, (now - started) / duration);
+      var camera = progress >= 1
+        ? { center: { lat: toLat, lng: toLng }, zoom: targetZoom }
+        : place(progress);
+      if (typeof map.moveCamera === 'function') {
+        map.moveCamera(camera);
+      } else {
+        map.setCenter(camera.center);
+        map.setZoom(camera.zoom);
+      }
+      if (progress < 1) {
+        window.requestAnimationFrame(tick);
+      }
+    }
+
+    window.requestAnimationFrame(tick);
+  };
 
   /* ── Interface translation ─────────────────────────────────── */
   var root = document.documentElement;

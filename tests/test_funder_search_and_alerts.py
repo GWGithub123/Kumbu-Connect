@@ -2,13 +2,17 @@ import json
 import unittest
 
 from webapp.funder_alert_service import (
+    _apply_feed_identity,
     build_new_cbo_email,
     build_update_email,
     classify_peer_post,
+    fit_sentence,
+    fit_tier_for,
     highlight_items_from_profile,
     new_profile_highlights,
     photos_for_update,
     select_feed_cards,
+    short_place,
 )
 from webapp.funder_personalization_service import text_overlaps_funder_interests
 from webapp.gemini_service import explain_search_match
@@ -167,6 +171,19 @@ class HighlightFeedTests(unittest.TestCase):
             [(33, 'highlight'), (34, 'program'), (33, 'program')],
         )
 
+    def test_a_field_post_leads_that_organisation(self):
+        candidates = [
+            {'cbo_id': 33, 'kind': 'program', 'body': 'Newer program note about livelihoods.'},
+            {'cbo_id': 33, 'kind': 'post', 'body': 'Clinic day in Otonglo with 42 farmers.'},
+            {'cbo_id': 33, 'kind': 'highlight', 'body': 'KIWA provides livelihood and agricultural support.'},
+            {'cbo_id': 34, 'kind': 'highlight', 'body': 'Another organisation update for the feed.'},
+        ]
+        selected = select_feed_cards(candidates, limit=3)
+        self.assertEqual(
+            [(item['cbo_id'], item['kind']) for item in selected],
+            [(33, 'post'), (34, 'highlight'), (33, 'program')],
+        )
+
     def test_a_post_with_responses_leads_that_organisation(self):
         candidates = [
             {'cbo_id': 34, 'kind': 'narrative', 'activity_id': 191, 'body': 'KIWA profile writeup for funders.', 'like_count': 0, 'comment_count': 0},
@@ -285,3 +302,35 @@ class AlertCommitTests(unittest.TestCase):
                 self.assertTrue(send.called)
                 self.assertEqual(send.call_args.args[0], 'alerts@example.com')
                 self.assertIn('update', send.call_args.args[1].lower())
+
+
+class FeedIdentityTests(unittest.TestCase):
+    def test_feed_card_uses_saved_logo_place_and_overlap(self):
+        class Cbo:
+            county_region = 'Busia County'
+            location = 'Busia, Kenya'
+            focus_areas = 'smallholder farmers, irrigation'
+            data_quality_badge = 'gold'
+            slug = 'kiwa'
+            name = 'KIWA'
+
+        card = {'cbo_name': 'KIWA Youth Farmers'}
+        profile = {
+            'focus_areas': 'youth farming',
+            'quantified_impact': [{'metric_value': '120', 'metric_unit': 'farmers'}],
+            'profile_image': {'stored_path': 'profile_images/kiwa.png'},
+        }
+        _apply_feed_identity(card, Cbo(), profile, {'is_match': True, 'overlap': ['agriculture', 'youth'], 'score': 80}, ['Agriculture & food systems', 'Youth'])
+
+        self.assertEqual(card['initials'], 'KY')
+        self.assertEqual(card['place'], 'Busia')
+        self.assertEqual(card['place_line'], 'Busia · youth farming')
+        self.assertEqual(card['proof'], '120 farmers')
+        self.assertEqual(card['badge'], 'gold')
+        self.assertEqual(card['fit_line'], 'Overlaps 2 of your funding areas in Busia.')
+        self.assertEqual(card['match_line'], 'Matches Agriculture & food systems, Youth')
+        self.assertEqual(card['avatar_url'], '')
+        self.assertEqual(short_place(Cbo(), {}), 'Busia')
+        self.assertEqual(fit_sentence(1, ''), 'Overlaps 1 of your funding area.')
+        self.assertEqual(fit_tier_for({'is_match': True, 'overlap': ['agriculture'], 'score': 40}), 'partial')
+        self.assertEqual(fit_tier_for({'is_match': False, 'overlap': [], 'score': 0}), 'other')

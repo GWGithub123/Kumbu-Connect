@@ -122,6 +122,7 @@ def _ensure_runtime_schema() -> None:
             'web_research_json': "ALTER TABLE cbos ADD COLUMN web_research_json TEXT DEFAULT '{}'",
             'web_research_verified_at': f'ALTER TABLE cbos ADD COLUMN web_research_verified_at {timestamp_type}',
             'web_research_refreshed_at': f'ALTER TABLE cbos ADD COLUMN web_research_refreshed_at {timestamp_type}',
+            'fact_audit_json': "ALTER TABLE cbos ADD COLUMN fact_audit_json TEXT DEFAULT '{}'",
         },
         'bookkeeping_documents': {
             'client_submission_id': "ALTER TABLE bookkeeping_documents ADD COLUMN client_submission_id VARCHAR(64) DEFAULT ''",
@@ -147,6 +148,11 @@ def _ensure_runtime_schema() -> None:
         'funder_profiles': {
             'interest_brief_json': "ALTER TABLE funder_profiles ADD COLUMN interest_brief_json TEXT DEFAULT '{}'",
             'contact_email': "ALTER TABLE funder_profiles ADD COLUMN contact_email VARCHAR(255) DEFAULT ''",
+        },
+        'cbo_activities': {
+            'author_user_id': 'ALTER TABLE cbo_activities ADD COLUMN author_user_id INTEGER',
+            'media_json': "ALTER TABLE cbo_activities ADD COLUMN media_json TEXT DEFAULT '[]'",
+            'operational_json': "ALTER TABLE cbo_activities ADD COLUMN operational_json TEXT DEFAULT '{}'",
         },
     }
 

@@ -1,8 +1,9 @@
 {% extends "base.html" %}
-{% from "_contact_macros.html" import render_cbo_contact_inbox, render_funder_contact_modal, render_funder_contact_panel %}
+{% from "_contact_macros.html" import render_funder_contact_modal, render_funder_contact_panel %}
 {% from "_narrative_profile.html" import render_narrative_profile %}
 {% from "_program_overview.html" import render_program_overview %}
 {% from "_web_research_panel.html" import render_web_research_panel %}
+{% from "_feed_post.html" import render_feed_post %}
 {% block title %}{{ profile.get('name', cbo.name) }} — Kumbu Connect{% endblock %}
 
 {% block head %}
@@ -35,7 +36,11 @@
    it links to, and so it only ever lists a section this CBO actually has. #}
 {% set nav_narrative = composition.get('narrative') or profile.get('narrative_profile') or {} %}
 {% set nav_growth = _safe_json_inline(cbo.growth_metrics_json) %}
+{% set profile_posts = profile_posts|default([]) %}
 {% set jump = namespace(items=[]) %}
+{% if profile_posts %}
+  {% set jump.items = jump.items + [('section-posts', 'Posts')] %}
+{% endif %}
 {% if has_leadership or has_financials or has_impact %}
   {% set jump.items = jump.items + [('section-overview', 'Overview')] %}
 {% endif %}
@@ -113,7 +118,7 @@
     {# Embed labels as a DOM data element — readable from {% block scripts %} which has different scope #}
     <script id="chart-labels" type="application/json">{"rentals": {{ lbl_rentals|tojson }}, "borrowers": {{ lbl_borrowers|tojson }}, "duration": {{ lbl_duration|tojson }}}</script>
 
-    {% if not embedded_layout or isolated_view %}
+    {% if not embedded_layout or isolated_view or preview_layout %}
     <section class="profile-header">
       {# ── Badge + classifications row ── #}
       <div class="header-badges-row">
@@ -187,13 +192,6 @@
       {% if profile.get('origin_story') %}
         <p class="origin-story">{{ profile.origin_story }}</p>
       {% endif %}
-      {% if own %}
-        <form method="POST" action="{{ url_for('main.refresh_cbo_public_research', cbo_id=cbo.id) }}" class="profile-web-enrich-cta">
-          <p>Have a base profile already? Search public articles and sites, then confirm extra facts to flesh this page out.</p>
-          <button type="submit" class="btn btn-outline btn-sm"><i class="fas fa-magnifying-glass"></i> Gather information from the web</button>
-          <a href="#public-sources" class="btn btn-outline btn-sm">Review public sources</a>
-        </form>
-      {% endif %}
     </section>
     {% endif %}
 
@@ -220,6 +218,12 @@
         <i class="fas fa-file-invoice-dollar"></i> Bookkeeping
       </button>
       {% endif %}
+      {% if own %}
+      <button class="profile-tab" data-tab="create-post" type="button">
+        <i class="fas fa-pen-to-square"></i> Create Post
+      </button>
+      <a class="profile-tab profile-tab--link" href="#public-sources">Public sources</a>
+      {% endif %}
     </nav>
     {% endif %}
 
@@ -243,6 +247,20 @@
     </nav>
     {% endif %}
     <div class="profile-stage__main{% if funder_layout %} funder-tailored funder-tailored--active{% endif %}">
+
+    {% if profile_posts %}
+    <section class="profile-section profile-posts" id="section-posts">
+      <div class="profile-posts__header">
+        <h2><i class="fas fa-stream"></i> Posts</h2>
+        <p>Updates this organisation published. Numbers in a post are filed into the matching parts of the profile.</p>
+      </div>
+      <div class="profile-posts__list">
+        {% for item in profile_posts %}
+          {{ render_feed_post(item, 'profile-' ~ loop.index, show_profile_link=not own) }}
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
 
     {% if viewer_is_funder and search_match %}
     <aside class="funder-profile-banner funder-profile-banner--search">
@@ -421,6 +439,9 @@
               {% if fin.operational_model %}
                 <p class="fin-note"><strong>Model:</strong> {{ fin.operational_model }}</p>
               {% endif %}
+              {% if fin.field_activity %}
+                <p class="fin-note"><strong>From posts:</strong> {{ fin.field_activity }}</p>
+              {% endif %}
             </div>
             {% endif %}
           </div>
@@ -569,14 +590,35 @@
       </div>
     </section>
     </div>
-    {% if composition.get('highlights') %}
-    <section class="profile-section compact web-highlights-section">
-      <h2><i class="fas fa-globe"></i> Added from public sources</h2>
-      <ul class="web-highlights-list">
-        {% for item in composition.highlights[:6] %}
-          <li>{{ item }}</li>
+    {% if own %}
+    {% set audit = fact_audit|default({}) %}
+    <section class="fact-audit" id="fact-audit">
+      <div class="fact-audit__bar">
+        <div>
+          <h2>Fact check</h2>
+          <p>Cross-check facts uploaded on this profile against public sources. A completed check raises data quality one step when those sources do not contradict the record.</p>
+        </div>
+        <form method="POST" action="{{ url_for('main.verify_cbo_facts', cbo_id=cbo.id) }}">
+          <button type="submit" class="btn btn-outline btn-sm"><i class="fas fa-shield-halved"></i> Run verification</button>
+        </form>
+      </div>
+      {% if audit.checks %}
+      <p class="fact-audit__summary">{{ audit.summary }}{% if audit.boosted %} Data quality is now {{ audit.badge_after }}.{% endif %}</p>
+      <ul class="fact-audit__list">
+        {% for item in audit.checks %}
+        <li class="fact-audit__item fact-audit__item--{{ item.status }}">
+          <span>{{ item.status }}</span>
+          <div>
+            <strong>{{ item.fact }}</strong>
+            {% if item.note %}<p>{{ item.note }}</p>{% endif %}
+            {% if item.source_url %}<a href="{{ item.source_url }}" target="_blank" rel="noopener">{{ item.source_title or 'Source' }}</a>{% endif %}
+          </div>
+        </li>
         {% endfor %}
       </ul>
+      {% elif audit.error %}
+      <p class="fact-audit__summary">{{ audit.error }}</p>
+      {% endif %}
     </section>
     {% endif %}
 
@@ -673,9 +715,6 @@
 
     <!-- ── ACTIONS ─────────────────────────────────────────────── -->
     {% if not isolated_view %}
-    {% if own %}
-      {{ render_cbo_contact_inbox(cbo, contact_post_url, contact_threads, anchor_id='contact-cbo') }}
-    {% endif %}
     <div class="profile-actions">
       <a href="{{ url_for('main.marketplace') if not own else url_for('main.cbo_dashboard') }}" class="btn btn-outline">
         <i class="fas fa-arrow-left"></i> Back
@@ -696,6 +735,84 @@
         {% include "_bookkeeping_section.html" %}
       </div>
     </div><!-- end tab-bookkeeping -->
+    {% endif %}
+
+    {% if own and not isolated_view %}
+    <div class="profile-tab-panel" id="tab-create-post">
+      <section class="create-post">
+        <div class="create-post__intro">
+          <h2>Create a post</h2>
+          <p>Share a photo and a caption. The post is added to your profile and to the marketplace feed, where funders who follow this kind of work can see it. People reached, amounts, and a program name are filed into the matching parts of your profile.</p>
+        </div>
+        <form class="create-post__form" method="post" action="{{ url_for('main.create_cbo_post', cbo_id=cbo.id) }}" enctype="multipart/form-data">
+          <label class="create-post__photo">
+            <input type="file" name="photo" accept="image/*" data-post-photo>
+            <span class="create-post__photo-prompt"><i class="fas fa-image"></i> Add a photo</span>
+            <img alt="" hidden data-post-photo-preview>
+          </label>
+          <label class="create-post__caption">
+            <span>Caption</span>
+            <textarea name="caption" rows="4" maxlength="2000" required placeholder="What happened, who it reached, and what it cost. For example: Reached 42 farmers and spent KES 18,500 on seeds for the youth agriculture program."></textarea>
+          </label>
+          <fieldset class="create-post__facts">
+            <legend>Operational details <span>optional — filled from the caption when you leave them blank</span></legend>
+            <label>
+              <span>Program or activity</span>
+              <input type="text" name="program_name" maxlength="80" placeholder="Youth agriculture">
+            </label>
+            <label>
+              <span>People reached</span>
+              <input type="number" name="people_reached" min="0" step="1" inputmode="numeric">
+            </label>
+            <label>
+              <span>Households</span>
+              <input type="number" name="households" min="0" step="1" inputmode="numeric">
+            </label>
+            <label>
+              <span>Tools</span>
+              <input type="number" name="tools" min="0" step="1" inputmode="numeric">
+            </label>
+            <label>
+              <span>Amount (KSh)</span>
+              <input type="number" name="amount" min="0" step="0.01" inputmode="decimal">
+            </label>
+            <label>
+              <span>Amount is</span>
+              <select name="amount_kind">
+                <option value="">From the caption</option>
+                <option value="spent">Spent</option>
+                <option value="raised">Raised</option>
+              </select>
+            </label>
+            <label>
+              <span>Date</span>
+              <input type="date" name="activity_date">
+            </label>
+            <label>
+              <span>Place</span>
+              <input type="text" name="place" maxlength="120" placeholder="Otonglo">
+            </label>
+            <label>
+              <span>Focus</span>
+              <select name="focus">
+                <option value="">No change</option>
+                <option value="community">Community</option>
+                <option value="healthcare">Healthcare</option>
+                <option value="education">Education</option>
+                <option value="water">Water</option>
+                <option value="livelihood">Livelihood</option>
+                <option value="agriculture">Agriculture</option>
+                <option value="tools">Tools</option>
+                <option value="environment">Environment</option>
+              </select>
+            </label>
+          </fieldset>
+          <div class="create-post__actions">
+            <button type="submit" class="btn btn-primary"><i class="fas fa-paper-plane"></i> Post update</button>
+          </div>
+        </form>
+      </section>
+    </div>
     {% endif %}
 
   </div>
@@ -1071,10 +1188,29 @@ const embeddedLayoutEnabled = Boolean(profilePageConfig.embeddedLayout);
     });
   });
   // Allow deep-linking via hash
-  if (window.location.hash === '#bookkeeping') {
-    const bkTab = document.querySelector('.profile-tab[data-tab="bookkeeping"]');
-    if (bkTab) bkTab.click();
+  const openingTab = window.location.hash === '#bookkeeping'
+    ? 'bookkeeping'
+    : (window.location.hash === '#create-post' ? 'create-post' : '');
+  if (openingTab) {
+    const opening = document.querySelector('.profile-tab[data-tab="' + openingTab + '"]');
+    if (opening) opening.click();
   }
+})();
+
+(function () {
+  const input = document.querySelector('[data-post-photo]');
+  const preview = document.querySelector('[data-post-photo-preview]');
+  if (!input || !preview) return;
+  input.addEventListener('change', () => {
+    const file = input.files && input.files[0];
+    if (!file) {
+      preview.hidden = true;
+      preview.removeAttribute('src');
+      return;
+    }
+    preview.src = URL.createObjectURL(file);
+    preview.hidden = false;
+  });
 })();
 
 function refreshScoreBars() {

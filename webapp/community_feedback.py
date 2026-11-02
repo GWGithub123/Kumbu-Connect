@@ -116,6 +116,10 @@ def send_due_checkins() -> dict:
         if subscriber.last_checkin_sent_at and subscriber.last_checkin_sent_at > cutoff:
             skipped += 1
             continue
+        from .sample_profiles import is_sample_cbo
+        if is_sample_cbo(subscriber.cbo):
+            skipped += 1
+            continue
 
         feedback = _start_feedback_cycle(subscriber, cycle_type='checkin')
         body = _rating_prompt(subscriber.cbo, onboarding=False)

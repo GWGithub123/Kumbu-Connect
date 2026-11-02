@@ -20,17 +20,7 @@
 
   {% if receipt.latest_count or receipt.added_count %}
     {% set added = receipt.latest_count or receipt.added_count %}
-    <div class="public-sources-receipt" role="status">
-      <strong>{{ added }} fact{{ 's' if added != 1 else '' }} were approved and added</strong>
-      <span>They now live on this profile — leadership, background, and organisation detail update as soon as you confirm them.</span>
-      {% if receipt.labels %}
-        <ul>
-          {% for label in receipt.labels[:8] %}
-            <li>{{ label }}</li>
-          {% endfor %}
-        </ul>
-      {% endif %}
-    </div>
+    <p class="public-sources-receipt" role="status">{{ added }} approved fact{{ 's' if added != 1 else '' }} {{ 'are' if added != 1 else 'is' }} on this profile. Open a source to see which ones came from it.</p>
   {% endif %}
 
   {% if can_manage and not research.has_results %}
@@ -43,8 +33,35 @@
     <p class="community-feedback-empty">{{ research.error }}</p>
   {% endif %}
 
+  {% if research.sources %}
+    <ul class="public-source-list">
+      {% for source in research.sources %}
+      <li>
+        <button type="button" class="public-source-list__button" data-source-toggle>
+          <strong>{{ source.title }}</strong>
+          {% if source.domain %}<span>{{ source.domain }}</span>{% endif %}
+        </button>
+        <div class="public-source-list__facts" data-source-facts hidden>
+          {% if source.facts %}
+            {% for fact in source.facts %}
+            <p>{{ fact }}</p>
+            {% endfor %}
+          {% else %}
+            <p>This page was found for {{ cbo.name }}. No separate fact was filed from it.</p>
+          {% endif %}
+          {% if source.url %}
+          <a href="{{ source.url }}" target="_blank" rel="noopener">Open source</a>
+          {% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+
   {% if research.claims or research.suggestion_items or research.media_items or research.profile_images %}
     {% if can_manage %}
+    <details class="public-sources-pending">
+      <summary>Still to confirm</summary>
     <form method="POST" action="{{ url_for('main.confirm_cbo_public_research', slug=cbo.slug) }}" class="public-sources-claims">
       {% if research.suggestion_items %}
         <h3 class="public-sources-subhead">Suggested profile additions</h3>
@@ -123,32 +140,10 @@
         <button type="submit" name="action" value="reject_all" class="btn btn-outline btn-sm">Reject all</button>
       </div>
     </form>
+    </details>
     {% endif %}
-  {% elif can_manage and not receipt.latest_count and not receipt.added_count %}
+  {% elif can_manage and not research.sources %}
     <p class="community-feedback-empty">No public facts are waiting for review.</p>
-  {% endif %}
-
-  {% if not can_manage and research.applied_claims %}
-    <ul class="public-sources-claims public-sources-claims--readonly">
-      {% for claim in research.applied_claims %}
-      <li class="public-source-claim is-verified">
-        <strong>{{ claim.headline or claim.fact }}</strong>
-        {% if claim.source_url %}<a href="{{ claim.source_url }}" target="_blank" rel="noopener">Source</a>{% endif %}
-      </li>
-      {% endfor %}
-    </ul>
-  {% endif %}
-
-  {% if research.articles %}
-    <div class="public-sources-articles">
-      {% for article in research.articles[:4] %}
-        <a class="public-source-article" href="{{ article.link }}" target="_blank" rel="noopener">
-          <strong>{{ article.title }}</strong>
-          {% if article.display_link %}<span>{{ article.display_link }}</span>{% endif %}
-          {% if article.snippet %}<p>{{ article.snippet }}</p>{% endif %}
-        </a>
-      {% endfor %}
-    </div>
   {% endif %}
 </section>
 {% endmacro %}

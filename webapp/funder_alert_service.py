@@ -47,6 +47,7 @@ _KIND_TITLES = {
     'narrative': 'Profile update',
     'program': 'Program update',
     'feedback': 'Community story',
+    'post': 'Field update',
 }
 
 
@@ -587,7 +588,7 @@ def _assign_highlight_photos(cards: list[dict], used_photo_ids: set[str]) -> Non
 
 
 _FEED_POSTS_PER_CBO = 2
-_PROFILE_FEED_KINDS = frozenset({'joined', 'narrative', 'highlight', 'flagship', 'story'})
+_PROFILE_FEED_KINDS = frozenset({'joined', 'narrative', 'highlight', 'flagship', 'story', 'post'})
 
 
 def _reaction_heat(item: dict) -> int:
@@ -619,8 +620,9 @@ def _reaction_totals(activity_ids: list[int]) -> dict[int, tuple[int, int]]:
 def select_feed_cards(candidates: list[dict], limit: int, per_cbo: int = _FEED_POSTS_PER_CBO) -> list[dict]:
     """Keep one or two posts per organisation, and lead with a mix of organisations.
 
-    A profile writeup leads that organisation's posts when one matched, so a
-    burst of program cards cannot hide the organisation itself. A post other
+    A field post leads that organisation when one matched, and otherwise a
+    profile writeup leads, so a burst of program cards cannot hide the
+    organisation itself. A post other
     organisations have liked or commented on leads instead, so funders see
     that response. The next post is the newest remaining update. Other
     organisations get a turn before a second post is added, and a repeated
@@ -638,8 +640,13 @@ def select_feed_cards(candidates: list[dict], limit: int, per_cbo: int = _FEED_P
 
     ranked: dict = {}
     for cbo_id, buckets in queues.items():
-        if buckets['profile']:
-            preferred = [buckets['profile'][0], *buckets['other'], *buckets['profile'][1:]]
+        profile_items = buckets['profile']
+        field_posts = [item for item in profile_items if item.get('kind') == 'post']
+        other_profile = [item for item in profile_items if item.get('kind') != 'post']
+        lead = field_posts[:1] or other_profile[:1]
+        rest_profile = field_posts[1:] + (other_profile if field_posts else other_profile[1:])
+        if lead:
+            preferred = [*lead, *buckets['other'], *rest_profile]
         else:
             preferred = list(buckets['other'])
         engaged = sorted(
@@ -725,6 +732,111 @@ def _body_fingerprint(body) -> str:
     return compact[:180]
 
 
+def organisation_initials(name: str) -> str:
+    parts = [part for part in re.split(r'[^A-Za-z0-9]+', str(name or '')) if part]
+    if not parts:
+        return 'C'
+    if len(parts) == 1:
+        return parts[0][:2].upper()
+    return (parts[0][0] + parts[1][0]).upper()
+
+
+def short_place(cbo, profile: dict | None) -> str:
+    profile = profile if isinstance(profile, dict) else {}
+    raw = str(getattr(cbo, 'county_region', '') or '').strip()
+    if not raw:
+        raw = str(profile.get('location') or getattr(cbo, 'location', '') or '').strip()
+    if not raw:
+        return ''
+    first = raw.split(',')[0].strip()
+    return re.sub(r'\s+county$', '', first, flags=re.I).strip()
+
+
+def short_focus(cbo, profile: dict | None) -> str:
+    profile = profile if isinstance(profile, dict) else {}
+    raw = str(profile.get('focus_areas') or getattr(cbo, 'focus_areas', '') or '')
+    for part in raw.split(','):
+        cleaned = part.strip()
+        if cleaned:
+            return cleaned[:48]
+    return ''
+
+
+def proof_point(profile: dict | None) -> str:
+    profile = profile if isinstance(profile, dict) else {}
+    for impact in profile.get('quantified_impact') or []:
+        if not isinstance(impact, dict):
+            continue
+        value = str(impact.get('metric_value') or '').strip()
+        unit = str(impact.get('metric_unit') or '').strip()
+        if value and unit:
+            return f'{value} {unit}'[:48]
+    return ''
+
+
+def profile_avatar_url(cbo, profile: dict | None) -> str:
+    """Stored logo pulled from the organisation's public site, when one has been saved."""
+    profile = profile if isinstance(profile, dict) else {}
+    image = profile.get('profile_image') if isinstance(profile.get('profile_image'), dict) else {}
+    if not str(image.get('stored_path') or '').strip() or not has_request_context():
+        return ''
+    return url_for('main.cbo_profile_image', slug=cbo.slug)
+
+
+def fit_sentence(overlap_count: int, place: str) -> str:
+    count = int(overlap_count or 0)
+    if count <= 0:
+        return ''
+    areas = 'funding area' if count == 1 else 'funding areas'
+    if place:
+        return f'Overlaps {count} of your {areas} in {place}.'
+    return f'Overlaps {count} of your {areas}.'
+
+
+def fit_tier_for(match: dict | None) -> str:
+    match = match or {}
+    if not match.get('is_match'):
+        return 'other'
+    overlap = match.get('overlap') or []
+    score = int(match.get('score') or 0)
+    if len(overlap) >= 2 or score >= 64:
+        return 'strong'
+    return 'partial'
+
+
+def _overlap_labels(match: dict | None) -> list[str]:
+    labels = [interest_label(item) for item in ((match or {}).get('overlap') or [])]
+    return [label for label in labels if label]
+
+
+def _apply_feed_identity(card: dict, cbo, profile: dict | None, match: dict | None = None, labels: list | None = None) -> None:
+    place = short_place(cbo, profile)
+    focus = short_focus(cbo, profile)
+    shown = [
+        label for label in (labels if labels is not None else card.get('interest_labels') or [])
+        if label and label != 'Theme match'
+    ]
+    overlap_count = len((match or {}).get('overlap') or [])
+    theme_only = overlap_count == 0 and any(label == 'Theme match' for label in (labels or []))
+    if overlap_count == 0 and not theme_only:
+        overlap_count = len(shown)
+    card['initials'] = organisation_initials(card.get('cbo_name') or '')
+    card['avatar_url'] = profile_avatar_url(cbo, profile)
+    card['place'] = place
+    card['focus'] = focus
+    card['place_line'] = ' · '.join(part for part in (place, focus) if part)
+    card['proof'] = proof_point(profile)
+    badge = str(getattr(cbo, 'data_quality_badge', '') or '').strip().lower()
+    card['badge'] = badge if badge in {'gold', 'silver', 'bronze'} else ''
+    if overlap_count:
+        card['fit_line'] = fit_sentence(overlap_count, place)
+    elif theme_only:
+        card['fit_line'] = f'Matches the interests you saved{f" in {place}" if place else ""}.'
+    else:
+        card['fit_line'] = ''
+    card['match_line'] = f"Matches {', '.join(shown[:3])}" if shown else ''
+
+
 def build_interest_highlights(funder_profile: FunderProfile | None, limit: int = 8) -> list[dict]:
     """Recent posts from organisations or updates that fit the saved funder profile."""
     serialized = serialize_funder_profile(funder_profile)
@@ -747,20 +859,37 @@ def build_interest_highlights(funder_profile: FunderProfile | None, limit: int =
                 continue
             seen_cbos[row.cbo_id] = cbo
         profile = _load_profile(cbo.ai_profile_json)
+        org_match = score_cbo_for_funder(cbo, funder_profile, profile)
+        match_text = _activity_match_text(row)
         if row.kind == 'joined':
-            match = score_cbo_for_funder(cbo, funder_profile, profile)
-            if not match.get('is_match'):
+            if not org_match.get('is_match'):
                 continue
-            labels = match.get('interest_labels') or []
+            labels = _overlap_labels(org_match) or list(org_match.get('interest_labels') or [])
+        elif row.kind == 'post':
+            overlap = text_overlaps_funder_interests(match_text, funder_profile)
+            if overlap.get('is_match'):
+                labels = overlap.get('interest_labels') or []
+                if overlap.get('theme_hits') and 'Theme match' not in labels:
+                    labels = list(labels) + ['Theme match']
+            elif org_match.get('is_match'):
+                labels = _overlap_labels(org_match) or list(org_match.get('interest_labels') or [])
+            else:
+                continue
         else:
-            overlap = text_overlaps_funder_interests(f'{row.title} {row.body}', funder_profile)
+            overlap = text_overlaps_funder_interests(match_text, funder_profile)
             if not overlap.get('is_match'):
                 continue
             labels = overlap.get('interest_labels') or []
             if overlap.get('theme_hits') and 'Theme match' not in labels:
                 labels = list(labels) + ['Theme match']
         title = row.title or _KIND_TITLES.get(row.kind) or 'Update'
-        matched_photos, recent_photos = photos_for_update(profile, f'{title} {row.body}', limit=3)
+        own_photos = _activity_photo_cards(row, cbo.slug)
+        for record in _activity_media_records(row):
+            used_photo_ids.add(record['id'])
+        if own_photos:
+            matched_photos, recent_photos = [], []
+        else:
+            matched_photos, recent_photos = photos_for_update(profile, f'{title} {row.body}', limit=3)
         candidates.append({
             'cbo_id': cbo.id,
             'cbo_name': str((profile or {}).get('name') or cbo.name or 'Organisation').strip(),
@@ -772,10 +901,12 @@ def build_interest_highlights(funder_profile: FunderProfile | None, limit: int =
             'interest_labels': labels[:3],
             'activity_id': row.id,
             'profile_url': url_for('main.cbo_profile', slug=cbo.slug),
-            'photos': [],
+            'profile_sections': _activity_sections(row),
+            'photos': own_photos,
             '_matched_photos': matched_photos,
             '_recent_photos': recent_photos,
         })
+        _apply_feed_identity(candidates[-1], cbo, profile, org_match, labels)
     totals = _reaction_totals([item.get('activity_id') for item in candidates])
     for item in candidates:
         likes, comments = totals.get(int(item.get('activity_id') or 0), (0, 0))
@@ -955,15 +1086,17 @@ def _region_text(cbo: CBO, profile: dict | None) -> str:
 
 def _public_activity_card(row: CBOActivity, cbo: CBO, profile: dict | None) -> dict:
     title = row.title or _KIND_TITLES.get(row.kind) or 'Update'
-    matched_photos, _recent = photos_for_update(profile, f'{title} {row.body}', limit=1)
-    photos = [
-        {
-            'url': url_for('main.cbo_program_photo', slug=cbo.slug, photo_id=photo['id']),
-            'alt': photo['alt'],
-        }
-        for photo in matched_photos[:1]
-    ]
-    return {
+    photos = _activity_photo_cards(row, cbo.slug)
+    if not photos:
+        matched_photos, _recent = photos_for_update(profile, f'{title} {row.body}', limit=1)
+        photos = [
+            {
+                'url': url_for('main.cbo_program_photo', slug=cbo.slug, photo_id=photo['id']),
+                'alt': photo['alt'],
+            }
+            for photo in matched_photos[:1]
+        ]
+    card = {
         'activity_id': row.id,
         'cbo_id': cbo.id,
         'cbo_name': str((profile or {}).get('name') or cbo.name or 'Organisation').strip(),
@@ -973,12 +1106,15 @@ def _public_activity_card(row: CBOActivity, cbo: CBO, profile: dict | None) -> d
         'kind': row.kind,
         'when_label': row.created_at.strftime('%b %d, %Y') if row.created_at else '',
         'interest_labels': [],
+        'profile_sections': _activity_sections(row),
         'profile_url': url_for('main.cbo_profile', slug=cbo.slug),
         'photos': photos,
         'can_save': False,
         'saved': False,
         'save_url': '',
     }
+    _apply_feed_identity(card, cbo, profile)
+    return card
 
 
 def _serialize_comment(comment: CBOActivityComment) -> dict:
@@ -1000,6 +1136,8 @@ def _serialize_comment(comment: CBOActivityComment) -> dict:
 
 def _capture_profile_changes(session, flush_context, instances) -> None:
     del flush_context, instances
+    if session.info.get('funder_alert_skip_profile'):
+        return
     updates = session.info.setdefault('funder_alert_updates', [])
     for obj in list(session.dirty):
         if not isinstance(obj, CBO) or not obj.id:
@@ -1363,6 +1501,81 @@ def _insert_activity(cbo_id: int, item: dict, *, alert_policy: str, created_at: 
     except IntegrityError:
         return None
     return row
+
+
+def _activity_operational(row) -> dict:
+    raw = getattr(row, 'operational_json', '') or ''
+    if isinstance(raw, dict):
+        return raw
+    try:
+        parsed = json.loads(raw or '{}')
+    except (TypeError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _activity_sections(row) -> list[str]:
+    sections = _activity_operational(row).get('sections') or []
+    if not isinstance(sections, list):
+        return []
+    labels = []
+    for section in sections:
+        text = _clean_text(section)
+        if text and text not in labels:
+            labels.append(text)
+    return labels[:6]
+
+
+def _activity_match_text(row) -> str:
+    facts = _activity_operational(row).get('facts')
+    facts = facts if isinstance(facts, dict) else {}
+    return ' '.join(
+        part for part in (
+            getattr(row, 'title', ''),
+            getattr(row, 'body', ''),
+            facts.get('program_name'),
+            facts.get('focus'),
+            facts.get('place'),
+        ) if part
+    )
+
+
+def _activity_media_records(row) -> list[dict]:
+    raw = getattr(row, 'media_json', '') or ''
+    if isinstance(raw, list):
+        photos = raw
+    else:
+        try:
+            photos = json.loads(raw or '[]')
+        except (TypeError, ValueError):
+            return []
+    if not isinstance(photos, list):
+        return []
+    records = []
+    for photo in photos:
+        if not isinstance(photo, dict):
+            continue
+        photo_id = str(photo.get('id') or '').strip()
+        if not photo_id:
+            continue
+        records.append({
+            'id': photo_id,
+            'alt': _clean_text(photo.get('filename')) or 'Post photo',
+        })
+    return records
+
+
+def _activity_photo_cards(row, slug: str) -> list[dict]:
+    activity_id = getattr(row, 'id', None)
+    if not activity_id:
+        return []
+    return [
+        {
+            'url': url_for('main.cbo_post_photo', slug=slug, activity_id=activity_id, photo_id=record['id']),
+            'alt': record['alt'],
+        }
+        for record in _activity_media_records(row)[:3]
+    ]
 
 
 def _profile_photos(profile: dict | None) -> list[dict]:

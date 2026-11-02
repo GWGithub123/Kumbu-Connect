@@ -214,17 +214,36 @@ Rules:
 
 
 def _gemini_grounded_response(client, prompt: str):
+    """Ask Gemini with Google Search, ignoring a broken local proxy."""
+    last_error = None
+    for _attempt in range(2):
+        try:
+            with without_local_proxies():
+                return client.models.generate_content(
+                    model='gemini-3.8-flash',
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        tools=[types.Tool(google_search=types.GoogleSearch())],
+                        temperature=0.1,
+                    ),
+                )
+        except Exception as exc:
+            last_error = exc
+    current_app.logger.warning('Gemini web search failed: %s', last_error)
+    return None
+
+
+def gemini_plain_response(client, prompt: str):
+    """Ask Gemini for JSON without the search tool, still bypassing the local proxy."""
     try:
-        return client.models.generate_content(
-            model='gemini-3.8-flash',
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                tools=[types.Tool(google_search=types.GoogleSearch())],
-                temperature=0.1,
-            ),
-        )
+        with without_local_proxies():
+            return client.models.generate_content(
+                model='gemini-3.8-flash',
+                contents=prompt,
+                config=types.GenerateContentConfig(temperature=0.1),
+            )
     except Exception as exc:
-        current_app.logger.warning('Gemini web search failed: %s', exc)
+        current_app.logger.warning('Gemini fact check failed: %s', exc)
         return None
 
 

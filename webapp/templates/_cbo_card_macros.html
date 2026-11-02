@@ -28,12 +28,9 @@
     <a href="{{ profile_url }}" class="cbo-card__stretch-link" aria-label="Open {{ display_name }} profile"></a>
     <div class="cbo-card__content">
       <div class="card-header-bar">
-        <div class="card-identity">
+        <div class="card-identity{% if p.get('profile_image') %} card-identity--logo{% endif %}">
           {% if p.get('profile_image') %}
             <img class="cbo-card__logo" src="{{ url_for('main.cbo_profile_image', slug=cbo.slug) }}" alt="">
-          {% else %}
-            {% set initials_source = display_name.split() %}
-            <span class="cbo-card__logo cbo-card__logo--initials" aria-hidden="true" translate="no">{{ (initials_source[0][:1] ~ (initials_source[1][:1] if initials_source|length > 1 else ''))|upper }}</span>
           {% endif %}
           <div class="card-identity__text">
             <h2 translate="no">{{ display_name }}</h2>

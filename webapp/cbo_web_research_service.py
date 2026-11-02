@@ -613,6 +613,45 @@ def apply_web_research_to_cbo(
     return profile
 
 
+def public_source_rows(articles: list | None, claims: list | None) -> list[dict]:
+    """One row per page, with the short facts that page contributed."""
+    grouped: dict[str, dict] = {}
+    order: list[str] = []
+
+    def ensure(url: str, title: str) -> dict:
+        url = str(url or '').strip()
+        title = str(title or '').strip()
+        domain = urlparse(url).netloc.replace('www.', '') if url else ''
+        key = domain or url or title or 'unknown'
+        if key not in grouped:
+            grouped[key] = {
+                'key': hashlib.sha1(key.encode('utf-8')).hexdigest()[:10],
+                'url': url,
+                'title': title or domain or 'Public source',
+                'domain': domain,
+                'facts': [],
+            }
+            order.append(key)
+        row = grouped[key]
+        if title and (not row['title'] or row['title'] in {url, domain, 'Public source'}):
+            row['title'] = title
+        if url and not row['url']:
+            row['url'] = url
+        return row
+
+    for article in articles or []:
+        if isinstance(article, dict):
+            ensure(article.get('link') or '', article.get('title') or '')
+    for claim in claims or []:
+        if not isinstance(claim, dict) or claim.get('rejected'):
+            continue
+        row = ensure(claim.get('source_url') or '', claim.get('source_title') or '')
+        fact = str(claim.get('headline') or claim.get('fact') or '').strip()
+        if fact and fact not in row['facts']:
+            row['facts'].append(fact[:180])
+    return [grouped[key] for key in order]
+
+
 def serialize_web_research_for_display(
     research: dict | None,
     accepted_claims: list[dict] | None = None,
@@ -681,6 +720,7 @@ def serialize_web_research_for_display(
         'media_items': media_items,
         'profile_images': profile_images,
         'applied_receipt': receipt,
+        'sources': public_source_rows(articles, [item for item in all_claims if not item.get('rejected')]),
         'pending_review': bool(pending_claims or suggestion_items or media_items or profile_images),
         'has_results': bool(
             pending_claims or suggestion_items or media_items or profile_images or applied_claims or articles
@@ -705,7 +745,18 @@ def web_research_is_stale(cbo: CBO, max_days: int | None = None) -> bool:
 
 def refresh_cbo_web_research(cbo: CBO, extra_context: str = '', force: bool = False) -> dict:
     """Re-run public search and keep previously verified claims when they still appear."""
+    from .sample_profiles import is_sample_cbo
+
     existing = load_cbo_web_research(cbo)
+    if is_sample_cbo(cbo):
+        if existing:
+            return existing
+        return {
+            'status': 'ready',
+            'summary': 'Sample profiles are not sent to public search.',
+            'claims': [],
+            'sample_profile': True,
+        }
     if not force and existing.get('status') in {'ready', 'verified', 'pending_review'} and not web_research_is_stale(cbo):
         return existing
 
@@ -750,7 +801,8 @@ def refresh_stale_cbo_web_profiles(limit: int = 25, force: bool = False) -> dict
     cbos = CBO.query.order_by(CBO.updated_at.desc()).limit(max(int(limit or 25), 1)).all()
     for cbo in cbos:
         try:
-            if not force and not web_research_is_stale(cbo):
+            from .sample_profiles import is_sample_cbo
+            if is_sample_cbo(cbo) or (not force and not web_research_is_stale(cbo)):
                 skipped += 1
                 continue
             refresh_cbo_web_research(cbo, force=force)

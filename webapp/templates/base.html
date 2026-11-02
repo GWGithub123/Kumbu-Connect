@@ -6,7 +6,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{% block title %}Kumbu Connect{% endblock %}</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}?v=20261101c">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
@@ -33,11 +33,12 @@
             {% if current_user.has_role('funder') %}
               <a href="{{ url_for('main.marketplace') }}"{% if request.endpoint == 'main.marketplace' %} class="is-current" aria-current="page"{% endif %}>Marketplace</a>
               <a href="{{ url_for('main.marketplace_messages') }}"{% if request.endpoint == 'main.marketplace_messages' %} class="is-current" aria-current="page"{% endif %}>Messages</a>
-              <a href="{{ url_for('main.saved_cbos') }}"{% if request.endpoint == 'main.saved_cbos' %} class="is-current" aria-current="page"{% endif %}>Saved CBOs</a>
+              <a href="{{ url_for('main.saved_cbos') }}" id="nav-saved-cbos"{% if request.endpoint == 'main.saved_cbos' %} class="is-current" aria-current="page"{% endif %}>Saved CBOs</a>
             {% endif %}
             {% if current_user.has_role('cbo') and current_user.cbo_id %}
               <a href="{{ url_for('main.cbo_dashboard') }}"{% if request.endpoint == 'main.cbo_dashboard' %} class="is-current" aria-current="page"{% endif %}>My Profile</a>
               <a href="{{ url_for('main.cbo_peer_feed') }}"{% if request.endpoint == 'main.cbo_peer_feed' %} class="is-current" aria-current="page"{% endif %}>Peer feed</a>
+              <a href="{{ url_for('main.cbo_inbox') }}"{% if request.endpoint == 'main.cbo_inbox' %} class="is-current" aria-current="page"{% endif %}>Inbox</a>
               <a href="{{ url_for('main.community_feedback_cbo_detail', cbo_id=current_user.cbo_id) }}"{% if request.endpoint == 'main.community_feedback_cbo_detail' %} class="is-current" aria-current="page"{% endif %}>SMS Activity</a>
             {% endif %}
           {% endif %}
@@ -96,12 +97,89 @@
       <p>&copy; 2026 Kumbu Connect — Empowering Rural Communities Through Data-Driven Partnerships</p>
     </div>
   </footer>
+
+  <div class="contact-modal" id="feedProfileModal" hidden>
+    <div class="contact-modal__backdrop" data-feed-modal-close></div>
+    <div class="contact-modal__dialog contact-modal__dialog--preview" role="dialog" aria-modal="true" aria-labelledby="feedProfileTitle">
+      <button type="button" class="contact-modal__close" data-feed-modal-close aria-label="Close profile preview">
+        <i class="fas fa-times" aria-hidden="true"></i>
+      </button>
+      <div class="feed-profile-modal__bar">
+        <div>
+          <p class="contact-modal__eyebrow">Profile preview</p>
+          <h2 id="feedProfileTitle">Organisation profile</h2>
+        </div>
+        <a id="feedProfileFull" class="btn btn-primary" href="#">Open full profile</a>
+      </div>
+      <iframe id="feedProfileFrame" class="feed-profile-frame" title="Organisation profile preview"></iframe>
+    </div>
+  </div>
+
+  <div class="contact-modal" id="feedReachoutModal" hidden>
+    <div class="contact-modal__backdrop" data-feed-modal-close></div>
+    <div class="contact-modal__dialog" role="dialog" aria-modal="true" aria-labelledby="feedReachoutTitle">
+      <button type="button" class="contact-modal__close" data-feed-modal-close aria-label="Close message">
+        <i class="fas fa-times" aria-hidden="true"></i>
+      </button>
+      <div class="contact-modal__header">
+        <p class="contact-modal__eyebrow">Reach out</p>
+        <h2 id="feedReachoutTitle">Organisation</h2>
+        <p>Send a message and/or share a file like a grant application PDF.</p>
+      </div>
+      <form id="feedReachoutForm" method="POST" enctype="multipart/form-data" class="contact-compose-form">
+        <input type="hidden" name="return_to" value="marketplace">
+        <label class="contact-compose-form__field">
+          <span>Message</span>
+          <textarea name="message_body" rows="4" placeholder="Introduce yourself, ask a question, or share next steps."></textarea>
+        </label>
+        <label class="contact-compose-form__field">
+          <span>Attach a file</span>
+          <input type="file" name="attachment" accept=".pdf,.jpg,.jpeg,.png,.webp,.csv,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt">
+        </label>
+        <div class="contact-compose-form__actions">
+          <button type="submit" class="btn btn-primary" id="feedReachoutSend">Send</button>
+          <span class="contact-compose-form__hint">PDFs, docs, spreadsheets, images, and text files are supported.</span>
+        </div>
+      </form>
+    </div>
+  </div>
   {% endif %}
 
   {% block scripts %}{% endblock %}
   <script>
     (function () {
       const saveButtonSelector = '[data-save-cbo-button]';
+
+      function flySaveToNav(button) {
+        const target = document.getElementById('nav-saved-cbos');
+        if (!target || !button) {
+          return;
+        }
+        const start = button.getBoundingClientRect();
+        const end = target.getBoundingClientRect();
+        if (start.width < 1 || end.width < 1) {
+          return;
+        }
+        const icon = document.createElement('span');
+        icon.className = 'save-flyout';
+        icon.setAttribute('aria-hidden', 'true');
+        icon.innerHTML = '<i class="fas fa-bookmark"></i>';
+        const originX = start.left + start.width / 2;
+        const originY = start.top + start.height / 2;
+        icon.style.left = originX + 'px';
+        icon.style.top = originY + 'px';
+        document.body.appendChild(icon);
+        const dx = (end.left + end.width / 2) - originX;
+        const dy = (end.top + end.height / 2) - originY;
+        const flight = icon.animate([
+          { transform: 'translate(0, 0) scale(1)', opacity: 1 },
+          { transform: 'translate(' + (dx * 0.42) + 'px, ' + (dy * 0.28 - 36) + 'px) scale(0.82)', opacity: 1, offset: 0.46 },
+          { transform: 'translate(' + dx + 'px, ' + dy + 'px) scale(0.38)', opacity: 0.15 },
+        ], { duration: 760, easing: 'cubic-bezier(.22,.7,.28,1)', fill: 'forwards' });
+        flight.onfinish = () => icon.remove();
+        target.classList.add('is-save-landed');
+        window.setTimeout(() => target.classList.remove('is-save-landed'), 720);
+      }
 
       function updateSaveButton(button, saved) {
         if (!button) {
@@ -314,6 +392,9 @@
             throw new Error(payload.error || 'The saved list could not be updated right now.');
           }
 
+          if (payload.saved) {
+            flySaveToNav(button);
+          }
           syncButtonsForSlug(slug, Boolean(payload.saved));
           document.querySelectorAll(saveButtonSelector).forEach(candidate => {
             if (candidate.dataset.cboSlug === slug) {
@@ -353,6 +434,117 @@
 
         syncSavedListVisibility();
       });
+    }());
+  </script>
+  <script>
+    (function () {
+      const profileModal = document.getElementById('feedProfileModal');
+      const reachoutModal = document.getElementById('feedReachoutModal');
+      if (!profileModal && !reachoutModal) {
+        return;
+      }
+
+      function anyModalOpen() {
+        return Boolean(document.querySelector('.contact-modal:not([hidden])'));
+      }
+
+      function openModal(modal) {
+        modal.hidden = false;
+        document.body.classList.add('modal-open');
+      }
+
+      function closeModal(modal) {
+        if (!modal || modal.hidden) {
+          return;
+        }
+        modal.hidden = true;
+        if (modal === profileModal) {
+          const frame = document.getElementById('feedProfileFrame');
+          if (frame) {
+            frame.src = 'about:blank';
+          }
+        }
+        if (!anyModalOpen()) {
+          document.body.classList.remove('modal-open');
+        }
+      }
+
+      document.addEventListener('click', event => {
+        const profileLink = event.target.closest('[data-feed-profile]');
+        if (profileLink && profileModal) {
+          event.preventDefault();
+          const url = profileLink.getAttribute('href') || profileLink.dataset.feedProfile || '';
+          const frame = document.getElementById('feedProfileFrame');
+          const full = document.getElementById('feedProfileFull');
+          const title = document.getElementById('feedProfileTitle');
+          const name = profileLink.closest('.interest-post')?.querySelector('.interest-post__name');
+          if (title) {
+            title.textContent = (name && name.textContent.trim()) || 'Organisation profile';
+          }
+          if (frame && url) {
+            frame.src = url + (url.includes('?') ? '&' : '?') + 'embedded=1&preview=1';
+          }
+          if (full) {
+            full.href = url || '#';
+          }
+          openModal(profileModal);
+          return;
+        }
+
+        const reach = event.target.closest('[data-feed-reachout]');
+        if (reach && reachoutModal) {
+          event.preventDefault();
+          const form = document.getElementById('feedReachoutForm');
+          const title = document.getElementById('feedReachoutTitle');
+          const send = document.getElementById('feedReachoutSend');
+          const name = reach.dataset.cboName || 'this organisation';
+          if (form) {
+            form.action = reach.dataset.contactUrl || '';
+            const area = form.querySelector('textarea');
+            if (area) {
+              area.value = '';
+            }
+            const file = form.querySelector('input[type="file"]');
+            if (file) {
+              file.value = '';
+            }
+          }
+          if (title) {
+            title.textContent = name;
+          }
+          if (send) {
+            send.textContent = 'Send to ' + name;
+          }
+          openModal(reachoutModal);
+          const area = form?.querySelector('textarea');
+          if (area) {
+            area.focus();
+          }
+          return;
+        }
+
+        const closer = event.target.closest('[data-feed-modal-close]');
+        if (closer) {
+          closeModal(closer.closest('.contact-modal'));
+        }
+      });
+
+      document.addEventListener('keydown', event => {
+        if (event.key !== 'Escape') {
+          return;
+        }
+        closeModal(profileModal);
+        closeModal(reachoutModal);
+      });
+
+      const reachoutForm = document.getElementById('feedReachoutForm');
+      if (reachoutForm) {
+        reachoutForm.addEventListener('submit', event => {
+          if (!reachoutForm.action || reachoutForm.action.endsWith('#')) {
+            event.preventDefault();
+          }
+        });
+      }
     }());
   </script>
 </body>
