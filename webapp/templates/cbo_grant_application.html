@@ -1,0 +1,478 @@
+{% extends "base.html" %}
+{% block title %}Apply: {{ grant.title }} — Kumbu Connect{% endblock %}
+
+{% block content %}
+<div class="container container--browse grant-apply-page">
+  <a class="grant-apply__back" href="{{ url_for('main.cbo_grant_feed') }}"><i class="fas fa-arrow-left" aria-hidden="true"></i> All grants</a>
+
+  <div class="grant-apply">
+    <aside class="grant-apply__brief">
+      <div class="grant-card__top">
+        <span class="grant-card__avatar" aria-hidden="true">{{ grant.funder_initials }}</span>
+        <div class="grant-card__identity">
+          <span class="grant-card__funder" translate="no">{{ grant.funder_name }}</span>
+          <h1 class="grant-apply__title">{{ grant.title }}</h1>
+        </div>
+      </div>
+      <dl class="grant-apply__facts">
+        {% if grant.amount_label %}<div><dt>Award size</dt><dd>{{ grant.amount_label }}</dd></div>{% endif %}
+        <div><dt>Deadline</dt><dd class="{{ 'grant-card__deadline--soon' if grant.closing_soon else '' }}">{{ grant.deadline_label }}</dd></div>
+        <div><dt>Where</dt><dd>{{ grant.region_label }}</dd></div>
+        {% if grant.posted_label %}<div><dt>Posted</dt><dd>{{ grant.posted_label }}</dd></div>{% endif %}
+      </dl>
+      <p class="grant-apply__summary">{{ grant.summary }}</p>
+      {% if grant.eligibility %}
+      <h2 class="grant-apply__subhead">Who can apply</h2>
+      <p class="grant-apply__summary">{{ grant.eligibility }}</p>
+      {% endif %}
+      {% if questions %}
+      <h2 class="grant-apply__subhead">What you'll be asked</h2>
+      <ul class="grant-apply__asks">
+        {% for question in questions %}<li>{{ question.label }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+      {% if grant.interest_labels %}
+      <div class="grant-card__chips">
+        {% for label in grant.interest_labels %}<span class="grant-chip">{{ label }}</span>{% endfor %}
+      </div>
+      {% endif %}
+      {% if grant.application_url %}
+      <a class="grant-apply__external" href="{{ grant.application_url }}" target="_blank" rel="noopener"><i class="fas fa-arrow-up-right-from-square" aria-hidden="true"></i> Funder's own page</a>
+      {% endif %}
+    </aside>
+
+    <section class="grant-apply__main">
+      <div class="grant-apply__status grant-apply__status--{{ application.status }}">
+        <span class="grant-apply__status-pill">{{ application.status_label }}</span>
+        {% if application.status == 'draft' %}
+          <span>{% if not application.id %}We'll draft each answer from your profile. You can edit every line before you send it.{% else %}Your answers save as a draft until you send them.{% endif %}</span>
+        {% elif application.status == 'submitted' %}
+          <span>Sent {{ application.submitted_label }}. {% if funder_on_platform %}The funder will see it in Kumbu Connect.{% else %}This funder reviews applications outside Kumbu, so replies may come by phone or email.{% endif %}</span>
+        {% elif application.status == 'under_review' %}
+          <span>The funder is reviewing your application.</span>
+        {% elif application.status == 'awarded' %}
+          <span>Congratulations. {{ grant.funder_name }} awarded this grant.</span>
+        {% elif application.status == 'declined' %}
+          <span>{{ grant.funder_name }} did not select this application.</span>
+        {% endif %}
+      </div>
+      {% if application.funder_note %}
+      <blockquote class="grant-apply__note"><strong>Note from {{ grant.funder_name }}:</strong> {{ application.funder_note }}</blockquote>
+      {% endif %}
+
+      {% if application.editable %}
+      <form method="POST" enctype="multipart/form-data" class="grant-apply__form" id="grantApplyForm">
+        {% if not application.id %}
+        <div class="grant-draft-start" id="grantDraftStart">
+          <p class="grant-draft__kicker">From your profile</p>
+          <h2 class="grant-draft__title">Draft this application</h2>
+          <p>Read your profile first, then write each section. Nothing is sent until you review it and choose to.</p>
+          <button type="button" class="grant-draft__review" id="grantDraftStartBtn">Initiate AI auto draft</button>
+        </div>
+        {% endif %}
+        <div class="grant-draft" id="grantDraft" hidden>
+          <p class="grant-draft__kicker">From your profile</p>
+          <h2 class="grant-draft__title">Drafting this application</h2>
+          <div class="grant-draft__body">
+            <div class="grant-draft__facts">
+              <p class="grant-draft__facts-label" id="grantDraftFactsLabel">From the profile</p>
+              <ol class="grant-draft__sources" id="grantDraftSources"></ol>
+            </div>
+            <div class="grant-draft__writing" id="grantDraftWriting" hidden>
+              <p id="grantDraftWritingLabel">Writing each section…</p>
+              <ol class="grant-draft__steps" id="grantDraftSteps"></ol>
+              <div class="grant-draft__meter" aria-hidden="true"><i></i></div>
+            </div>
+          </div>
+          <div class="grant-draft__done" id="grantDraftDone" hidden>
+            <span class="grant-draft__check" aria-hidden="true"><i class="fas fa-check"></i></span>
+            <h2 class="grant-draft__title">Done</h2>
+            <p class="grant-draft__done-copy">The application is filled in below. Read it, then start the review when you are ready.</p>
+            <button type="button" class="grant-draft__review" id="grantDraftReview">Review the AI-written application</button>
+          </div>
+          <button type="button" class="grant-draft__skip" id="grantDraftSkip">Skip and edit it myself</button>
+        </div>
+
+        <div class="grant-wizard" id="grantWizard">
+          <div class="grant-wizard__progress">
+            <span id="grantStepLabel">The project</span>
+            <div class="grant-wizard__bar" aria-hidden="true"><i id="grantStepBar"></i></div>
+          </div>
+          <p class="grant-wizard__note" id="grantDraftNote" hidden>Reviewing your draft. Start here and use Next to check each answer. Change anything that is not right before you send it.</p>
+
+          <fieldset class="grant-apply__section grant-stage" data-stage-title="The project" data-pull="project">
+            <legend>The project</legend>
+            <label class="grant-apply__field">
+              <span>Project name <em>Required</em></span>
+              <input type="text" name="project_title" value="{{ application.project_title or '' }}" maxlength="255" placeholder="A short name for this work" data-fill="project_title">
+            </label>
+            <label class="grant-apply__field grant-apply__field--narrow">
+              <span>Amount requested ({{ grant.currency }}) <em>Required</em></span>
+              <input type="text" inputmode="decimal" name="amount_requested" value="{{ application.amount_requested if application.amount_requested is not none else '' }}" placeholder="250000" data-fill="amount_requested">
+              {% if grant.amount_label %}<small>This call awards {{ grant.amount_label }}</small>{% endif %}
+            </label>
+          </fieldset>
+
+          {% for question in questions %}
+          <fieldset class="grant-apply__section grant-stage" data-stage-title="{{ question.label }}" data-pull="{{ question.key }}" hidden>
+            <legend>{{ question.label }}</legend>
+            <label class="grant-apply__field">
+              <span>{% if question.required %}<em>Required</em>{% else %}Optional{% endif %}</span>
+              <small>{{ question.hint }}</small>
+              <textarea name="answer_{{ question.key }}" rows="5" maxlength="4000" data-autosize data-fill="answer_{{ question.key }}">{{ application.answers.get(question.key, '') }}</textarea>
+            </label>
+          </fieldset>
+          {% endfor %}
+
+          <fieldset class="grant-apply__section grant-stage" data-stage-title="Contact" data-pull="contact" hidden>
+            <legend>Contact and documents</legend>
+            <div class="grant-apply__row">
+              <label class="grant-apply__field">
+                <span>Contact person</span>
+                <input type="text" name="contact_name" value="{{ application.contact_name or '' }}" maxlength="255" data-fill="contact_name">
+              </label>
+              <label class="grant-apply__field">
+                <span>Phone</span>
+                <input type="tel" name="contact_phone" value="{{ application.contact_phone or '' }}" maxlength="64" placeholder="+254 7…" data-fill="contact_phone">
+              </label>
+              <label class="grant-apply__field">
+                <span>Email</span>
+                <input type="email" name="contact_email" value="{{ application.contact_email or '' }}" maxlength="255" data-fill="contact_email">
+              </label>
+            </div>
+            <label class="grant-apply__field">
+              <span>Supporting document</span>
+              <small>A budget, registration certificate, or past report. PDF, Word, Excel, or an image.</small>
+              <input type="file" name="attachment" accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.jpg,.jpeg,.png,.webp,.txt">
+              {% if application.has_attachment %}
+              <small>Attached: <a href="{{ url_for('main.grant_application_attachment', application_id=application.id) }}">{{ application.attachment_filename }}</a>. Choose a new file to replace it.</small>
+              {% endif %}
+            </label>
+          </fieldset>
+
+          <fieldset class="grant-apply__section grant-stage" data-stage-title="Review" hidden>
+            <legend>Review and send</legend>
+            <div class="grant-review" id="grantReview"></div>
+          </fieldset>
+
+          <div class="grant-wizard__nav">
+            <button type="button" class="btn btn-outline" id="grantBack">Back</button>
+            <button type="button" class="btn btn-primary" id="grantNext">Next</button>
+            <button type="submit" name="action" value="save" class="btn btn-outline" id="grantSave">Save draft</button>
+            <button type="submit" name="action" value="submit" class="btn btn-primary" id="grantSend" hidden{% if not grant.is_open %} disabled{% endif %}><i class="fas fa-paper-plane" aria-hidden="true"></i> Send application</button>
+          </div>
+          <button type="button" class="grant-wizard__redraft" id="grantRedraft">Draft again from my profile</button>
+        </div>
+      </form>
+      <script id="grant-draft-seed" type="application/json">{{ draft_seed | tojson }}</script>
+      {% else %}
+      <div class="grant-apply__readonly">
+        <h2>{{ application.project_title }}</h2>
+        {% if application.amount_label %}<p class="grant-apply__ask">Asking for <strong>{{ application.amount_label }}</strong></p>{% endif %}
+        {% for item in application.qa %}
+        <section>
+          <h3>{{ item.label }}</h3>
+          <p>{{ item.answer or '—' }}</p>
+        </section>
+        {% endfor %}
+        <section>
+          <h3>Contact</h3>
+          <p>{{ [application.contact_name, application.contact_phone, application.contact_email] | select | join(' · ') }}</p>
+        </section>
+        {% if application.has_attachment %}
+        <p><a href="{{ url_for('main.grant_application_attachment', application_id=application.id) }}"><i class="fas fa-paperclip" aria-hidden="true"></i> {{ application.attachment_filename }}</a></p>
+        {% endif %}
+        {% if application.status == 'submitted' %}
+        <form method="POST" class="grant-apply__actions">
+          <button type="submit" name="action" value="withdraw" class="btn btn-outline" onclick="return confirm('Withdraw this application to edit it? You will need to send it again.')">Withdraw to edit</button>
+        </form>
+        {% endif %}
+      </div>
+      {% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const form = document.getElementById('grantApplyForm');
+  if (!form) return;
+  const stages = [...form.querySelectorAll('.grant-stage')];
+  const label = document.getElementById('grantStepLabel');
+  const bar = document.getElementById('grantStepBar');
+  const back = document.getElementById('grantBack');
+  const next = document.getElementById('grantNext');
+  const send = document.getElementById('grantSend');
+  const note = document.getElementById('grantDraftNote');
+  const review = document.getElementById('grantReview');
+  const overlay = document.getElementById('grantDraft');
+  const sourceList = document.getElementById('grantDraftSources');
+  const writing = document.getElementById('grantDraftWriting');
+  const seedNode = document.getElementById('grant-draft-seed');
+  const seed = seedNode ? JSON.parse(seedNode.textContent || '{}') : {};
+  let index = 0;
+  let dirty = false;
+  let filling = false;
+
+  function fit(area) {
+    area.style.height = 'auto';
+    area.style.height = Math.max(area.scrollHeight + 2, 120) + 'px';
+  }
+  form.querySelectorAll('textarea[data-autosize]').forEach(area => {
+    area.addEventListener('input', () => fit(area));
+    fit(area);
+  });
+
+  function show(nextIndex) {
+    index = Math.max(0, Math.min(stages.length - 1, nextIndex));
+    stages.forEach((stage, stageIndex) => { stage.hidden = stageIndex !== index; });
+    const title = stages[index].dataset.stageTitle || '';
+    label.textContent = `${index + 1} of ${stages.length} · ${title}`;
+    bar.style.width = `${((index + 1) / stages.length) * 100}%`;
+    back.hidden = index === 0;
+    const last = index === stages.length - 1;
+    next.hidden = last;
+    send.hidden = !last;
+    if (last) paintReview();
+    stages[index].querySelectorAll('textarea[data-autosize]').forEach(fit);
+  }
+
+  function paintReview() {
+    const rows = [];
+    const title = form.project_title.value.trim();
+    const amount = form.amount_requested.value.trim();
+    rows.push(['Project', title || '—']);
+    rows.push(['Amount requested', amount ? `${amount} {{ grant.currency }}` : '—']);
+    form.querySelectorAll('textarea[data-fill]').forEach(area => {
+      const legend = area.closest('fieldset')?.querySelector('legend')?.textContent || 'Answer';
+      rows.push([legend, area.value.trim() || '—']);
+    });
+    const contact = [form.contact_name.value, form.contact_phone.value, form.contact_email.value].filter(Boolean).join(' · ');
+    rows.push(['Contact', contact || '—']);
+    review.innerHTML = rows.map(([name, value]) => `<section><h3>${escapeHtml(name)}</h3><p>${escapeHtml(value)}</p></section>`).join('');
+  }
+
+  function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+  }
+
+  function requiredMissing() {
+    const stage = stages[index];
+    const title = stage.querySelector('[name="project_title"]');
+    const amount = stage.querySelector('[name="amount_requested"]');
+    const area = stage.querySelector('textarea');
+    if (title && title.value.trim().length < 4) return title;
+    if (amount && !amount.value.trim()) return amount;
+    if (area && area.closest('label')?.querySelector('em') && area.value.trim().length < 20) return area;
+    return null;
+  }
+
+  back.addEventListener('click', () => show(index - 1));
+  next.addEventListener('click', () => {
+    if (filling) return;
+    const missing = requiredMissing();
+    if (missing) {
+      missing.focus();
+      missing.classList.add('is-invalid');
+      return;
+    }
+    show(index + 1);
+  });
+  form.addEventListener('input', event => {
+    dirty = true;
+    event.target.classList?.remove('is-invalid');
+  });
+  form.addEventListener('submit', () => { dirty = false; });
+  window.addEventListener('beforeunload', event => {
+    if (dirty && !filling) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  });
+
+  function sleep(ms) {
+    return new Promise(resolve => window.setTimeout(resolve, ms));
+  }
+
+  async function typeInto(field, value) {
+    const text = value == null ? '' : String(value);
+    field.value = '';
+    const step = Math.max(1, Math.ceil(text.length / 28));
+    for (let cursor = 0; cursor < text.length; cursor += step) {
+      if (!filling) {
+        field.value = text;
+        break;
+      }
+      field.value = text.slice(0, cursor + step);
+      if (field.tagName === 'TEXTAREA' && cursor % (step * 4) === 0) fit(field);
+      await sleep(52);
+    }
+    field.value = text;
+    if (field.tagName === 'TEXTAREA') fit(field);
+  }
+
+  function valuesFrom(payload) {
+    const answers = payload.answers || {};
+    const values = {
+      project_title: payload.project_title || '',
+      amount_requested: payload.amount_requested ? String(Math.round(Number(payload.amount_requested))) : '',
+      contact_name: payload.contact_name || '',
+      contact_phone: payload.contact_phone || '',
+      contact_email: payload.contact_email || '',
+    };
+    Object.entries(answers).forEach(([key, value]) => { values[`answer_${key}`] = value || ''; });
+    return values;
+  }
+
+  async function loadDraft() {
+    const fallback = seed.fallback || {};
+    const wizard = form.querySelector('.grant-wizard');
+    const startPanel = document.getElementById('grantDraftStart');
+    filling = true;
+    dirty = false;
+    if (startPanel) startPanel.hidden = true;
+    overlay.classList.remove('is-done');
+    overlay.hidden = false;
+    document.getElementById('grantDraftDone').hidden = true;
+    wizard.classList.add('is-checklist');
+    wizard.classList.remove('is-drafting');
+    const pulls = seed.pulls || {};
+    const factsLabel = document.getElementById('grantDraftFactsLabel');
+    sourceList.innerHTML = '';
+    writing.hidden = true;
+    const request = fetch(seed.url, { method: 'POST', headers: { Accept: 'application/json' } })
+      .then(response => response.ok ? response.json() : null)
+      .catch(() => null);
+    const draftStages = stages.filter(stage => stage.querySelector('[data-fill]'));
+    const sectionNames = draftStages.map(stage => stage.dataset.stageTitle || 'Section');
+    const steps = document.getElementById('grantDraftSteps');
+    const writingLabel = document.getElementById('grantDraftWritingLabel');
+    steps.innerHTML = sectionNames.map(name => `<li>${escapeHtml(name)}</li>`).join('');
+    const stepItems = [...steps.children];
+    writing.hidden = false;
+
+    async function showFacts(sectionName, facts) {
+      if (factsLabel) factsLabel.textContent = `Pulling for ${sectionName}`;
+      [...sourceList.children].forEach(item => item.classList.remove('is-in'));
+      if (sourceList.children.length) await sleep(280);
+      if (!filling) return;
+      sourceList.innerHTML = '';
+      const rows = (facts || []).slice(0, 4);
+      const visible = rows.length ? rows : [{ field: 'Profile', value: 'Nothing more specific is stored for this, so this part stays general.' }];
+      for (const fact of visible) {
+        if (!filling) return;
+        const item = document.createElement('li');
+        item.innerHTML = `<strong>${escapeHtml(fact.field)}</strong><span>${escapeHtml(fact.value)}</span>`;
+        sourceList.appendChild(item);
+        await sleep(40);
+        item.classList.add('is-in');
+        await sleep(420);
+      }
+    }
+
+    let drafted = null;
+    for (let stepIndex = 0; stepIndex < stepItems.length; stepIndex += 1) {
+      if (!filling) break;
+      stepItems.forEach((item, itemIndex) => {
+        item.classList.toggle('is-active', itemIndex === stepIndex);
+        item.classList.toggle('is-done', itemIndex < stepIndex);
+      });
+      if (writingLabel) writingLabel.textContent = `Writing ${sectionNames[stepIndex]}…`;
+      const pullKey = draftStages[stepIndex].dataset.pull || '';
+      const factReveal = showFacts(sectionNames[stepIndex], pulls[pullKey] || []);
+      if (stepIndex === stepItems.length - 1) {
+        const [result] = await Promise.all([request, factReveal, sleep(480)]);
+        drafted = result;
+      } else {
+        await factReveal;
+        await sleep(480);
+      }
+      if (!filling) break;
+      stepItems[stepIndex].classList.remove('is-active');
+      stepItems[stepIndex].classList.add('is-done');
+      await sleep(280);
+    }
+    if (filling && drafted == null) drafted = await request;
+    if (writingLabel && filling) writingLabel.textContent = 'Now filling out the application…';
+    if (factsLabel && filling) factsLabel.textContent = 'From the profile';
+    if (filling) await sleep(1200);
+    const payload = {
+      ...fallback,
+      ...(drafted || {}),
+      answers: { ...(fallback.answers || {}), ...((drafted && drafted.answers) || {}) },
+      contact_name: fallback.contact_name,
+      contact_phone: fallback.contact_phone,
+      contact_email: fallback.contact_email,
+      sources: seed.sources || [],
+    };
+    const values = valuesFrom(payload);
+    const fields = [...form.querySelectorAll('[data-fill]')];
+    if (filling) {
+      fields.forEach(field => {
+        field.value = '';
+        if (field.tagName === 'TEXTAREA') fit(field);
+      });
+    } else {
+      fields.forEach(field => {
+        if (values[field.dataset.fill]) field.value = values[field.dataset.fill];
+      });
+    }
+    wizard.classList.remove('is-checklist');
+    wizard.classList.add('is-drafting');
+    overlay.hidden = true;
+    let lastStage = -1;
+    for (const field of fields) {
+      if (!filling) break;
+      const stageIndex = stages.indexOf(field.closest('.grant-stage'));
+      if (stageIndex < 0) continue;
+      if (stageIndex !== lastStage) {
+        show(stageIndex);
+        lastStage = stageIndex;
+        await sleep(480);
+      } else {
+        await sleep(220);
+      }
+      if (values[field.dataset.fill]) await typeInto(field, values[field.dataset.fill]);
+    }
+    const finished = filling;
+    fields.forEach(field => {
+      if (!field.value && values[field.dataset.fill]) field.value = values[field.dataset.fill];
+    });
+    if (finished) {
+      wizard.classList.remove('is-drafting');
+      show(stages.length - 1);
+      overlay.classList.add('is-done');
+      overlay.hidden = false;
+      document.getElementById('grantDraftDone').hidden = false;
+      await new Promise(resolve => {
+        document.getElementById('grantDraftReview').addEventListener('click', () => resolve(), { once: true });
+      });
+    }
+    filling = false;
+    overlay.classList.remove('is-done');
+    document.getElementById('grantDraftDone').hidden = true;
+    overlay.hidden = true;
+    wizard.classList.remove('is-drafting');
+    wizard.classList.remove('is-checklist');
+    note.textContent = 'Reviewing your draft. Start here and use Next to check each answer. Change anything that is not right before you send it.';
+    note.classList.add('is-reviewing');
+    note.hidden = false;
+    show(0);
+  }
+
+  document.getElementById('grantDraftSkip')?.addEventListener('click', () => {
+    filling = false;
+  });
+  document.getElementById('grantDraftStartBtn')?.addEventListener('click', () => {
+    if (!filling) loadDraft();
+  });
+  document.getElementById('grantRedraft')?.addEventListener('click', () => {
+    if (!dirty || window.confirm('Replace the answers with a new draft from your profile?')) loadDraft();
+  });
+
+  show(0);
+})();
+</script>
+{% endblock %}

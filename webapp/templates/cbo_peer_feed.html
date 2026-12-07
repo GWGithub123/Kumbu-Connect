@@ -14,6 +14,10 @@
     </div>
 
     <section class="interest-reel interest-reel--dock" aria-label="Peer feed">
+      <nav class="feed-switch" aria-label="Feeds">
+        <a href="{{ url_for('main.cbo_grant_feed') }}">Grants</a>
+        <a href="{{ url_for('main.cbo_peer_feed') }}" class="is-current" aria-current="page">Peer feed</a>
+      </nav>
       <div class="interest-reel__header">
         <h2 class="with-tip">Peer feed {{ info_tip('Updates from other community organisations on Kumbu Connect. Like or comment as your organisation, and search to find groups doing similar work near you.') }}</h2>
       </div>

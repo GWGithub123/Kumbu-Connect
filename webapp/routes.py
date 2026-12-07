@@ -75,6 +75,9 @@ from .models import (
     FundingAuditDocument,
     GoogleFormResponse,
     GoogleFormUpload,
+    GrantApplication,
+    GrantAward,
+    GrantOpportunity,
     SavedCBO,
     SmsOnboardingSession,
     User,
@@ -109,6 +112,25 @@ from .funder_personalization_service import (
     update_funder_profile,
 )
 from .cbo_post_service import PostInputError, posts_for_profile, publish_cbo_post
+from .grant_network_service import (
+    GrantInputError,
+    application_questions,
+    build_cbo_grant_feed,
+    build_funding_network,
+    decide_application,
+    draft_grant_application,
+    grant_draft_fallback,
+    format_money,
+    funder_key,
+    get_or_start_application,
+    record_grant_award,
+    save_application,
+    save_grant_opportunity,
+    search_grants,
+    serialize_application,
+    serialize_grant,
+    withdraw_application,
+)
 from .funder_alert_service import (
     _serialize_comment,
     attach_feed_engagement,
@@ -431,7 +453,11 @@ def marketplace():
                            min_revenue_display=min_revenue_arg if min_revenue_arg else (int(f_min_rev) if f_min_rev else ''),
                            min_rating_display=min_rating_arg if min_rating_arg else (f_min_rating if f_min_rating else ''),
                            funder_account=funder_account_view,
-                           interest_highlights=interest_highlights)
+                           interest_highlights=interest_highlights,
+                           funding_network=build_funding_network(
+                               profile_url_for=lambda other: url_for('main.cbo_profile', slug=other.slug),
+                               viewer_funder=funder_key(current_user.id, ''),
+                           ))
 
 
 @main_bp.route('/saved-cbos')
@@ -626,6 +652,25 @@ def _search_peer_feed(viewer_cbo, query: str, viewer) -> dict:
     }
 
 
+def _render_cbo_board(cbo, *, stage, grant_query='', peer_query=''):
+    ensure_historical_highlights(_visible_cbo_query().all())
+    peer_search = _search_peer_feed(cbo, peer_query, current_user) if peer_query else None
+    peer_feed = {'popular': [], 'regional': [], 'similar': []} if peer_search else build_cbo_peer_feed(cbo, current_user)
+    return render_template(
+        'cbo_grant_feed.html',
+        cbo=cbo,
+        grant_feed=build_cbo_grant_feed(cbo),
+        q=grant_query,
+        grant_search=search_grants(cbo, grant_query) if grant_query else None,
+        peer_feed=peer_feed,
+        peer_q=peer_query,
+        peer_search=peer_search,
+        network=build_funding_network(cbo, profile_url_for=lambda other: url_for('main.cbo_profile', slug=other.slug)),
+        initial_stage='web' if stage == 'web' else 'map',
+        google_maps_api_key=get_google_maps_api_key(),
+    )
+
+
 @main_bp.route('/cbo-feed')
 @login_required
 def cbo_peer_feed():
@@ -634,27 +679,341 @@ def cbo_peer_feed():
     cbo = db.session.get(CBO, current_user.cbo_id)
     if cbo is None:
         abort(404)
-    ensure_historical_highlights(_visible_cbo_query().all())
     query = request.args.get('q', '').strip()
-    peer_search = _search_peer_feed(cbo, query, current_user) if query else None
-    feed = {'popular': [], 'regional': [], 'similar': []} if peer_search else build_cbo_peer_feed(cbo, current_user)
-    if peer_search:
-        map_pins = peer_search['pins']
-    else:
-        map_pins = [
-            pin for other, profile in _peer_directory()
-            if (pin := _peer_pin(other, profile))
-        ]
+    return _render_cbo_board(cbo, stage='map', peer_query=query)
+
+
+@main_bp.route('/cbo-grants')
+@login_required
+def cbo_grant_feed():
+    if not (current_user.has_role('cbo') and current_user.cbo_id):
+        abort(403)
+    cbo = db.session.get(CBO, current_user.cbo_id)
+    if cbo is None:
+        abort(404)
+    query = request.args.get('q', '').strip()
+    return _render_cbo_board(cbo, stage='web' if query else 'map', grant_query=query)
+
+
+@main_bp.route('/cbo-grants/<int:grant_id>/message', methods=['POST'])
+@login_required
+def message_grant_funder(grant_id):
+    if not (current_user.has_role('cbo') and current_user.cbo_id):
+        abort(403)
+    cbo = db.session.get(CBO, current_user.cbo_id)
+    grant = db.session.get(GrantOpportunity, grant_id)
+    if cbo is None or grant is None:
+        abort(404)
+    funder = grant.funder
+    if funder is None or not funder.is_funder:
+        flash('This funder is not on Kumbu Connect yet. Use the application link instead.', 'info')
+        return redirect(url_for('main.cbo_grant_feed'))
+    thread = _get_or_create_contact_thread(cbo, funder)
+    note = str(request.form.get('message_body') or '').strip()
+    body = note or f'Hello, {cbo.name} would like to apply for "{grant.title}". Our profile is on Kumbu Connect. What should we send you?'
+    db.session.add(CBOContactMessage(thread=thread, sender=current_user, sender_role='cbo', message_body=body[:2000]))
+    thread.last_message_at = datetime.utcnow()
+    db.session.commit()
+    flash(f'Your message to {serialize_grant(grant)["funder_name"]} is in your inbox.', 'success')
+    return redirect(url_for('main.cbo_inbox', thread=thread.id))
+
+
+def _application_attachment(application: GrantApplication) -> dict:
+    try:
+        value = json.loads(application.attachment_storage_json or '{}')
+    except (TypeError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _notify_funder_of_application(application: GrantApplication, cbo: CBO, grant: GrantOpportunity) -> None:
+    funder = grant.funder
+    if funder is None or not funder.is_funder:
+        return
+    thread = _get_or_create_contact_thread(cbo, funder)
+    amount = format_money(application.amount_requested, application.currency) if application.amount_requested else ''
+    body = f'{cbo.name} applied for "{grant.title}"' + (f', asking for {amount}' if amount else '') + '. Open Grant calls to review it.'
+    db.session.add(CBOContactMessage(thread=thread, sender=current_user, sender_role='cbo', message_body=body))
+    thread.last_message_at = datetime.utcnow()
+    db.session.commit()
+
+
+@main_bp.route('/cbo-grants/<int:grant_id>/apply', methods=['GET', 'POST'])
+@login_required
+def cbo_grant_application(grant_id):
+    if not (current_user.has_role('cbo') and current_user.cbo_id):
+        abort(403)
+    cbo = db.session.get(CBO, current_user.cbo_id)
+    grant = db.session.get(GrantOpportunity, grant_id)
+    if cbo is None or grant is None:
+        abort(404)
+    application = get_or_start_application(grant, cbo, current_user)
+    form_values = None
+
+    if request.method == 'POST':
+        action = request.form.get('action') or 'save'
+        try:
+            if action == 'withdraw':
+                withdraw_application(application)
+                flash('Your application is back to a draft. Send it again when you are ready.', 'info')
+                return redirect(url_for('main.cbo_grant_application', grant_id=grant.id))
+            upload = request.files.get('attachment')
+            if upload and upload.filename:
+                filename = secure_filename(upload.filename)
+                mime_type = upload.mimetype or _guess_mime_type(filename)
+                if not _allowed_contact_upload(filename, mime_type):
+                    raise GrantInputError('Attach a PDF, Word document, spreadsheet, or image.')
+                file_bytes = upload.read()
+                if not file_bytes:
+                    raise GrantInputError('The attached file was empty.')
+                stored = _store_contact_attachment(cbo, filename, file_bytes)
+                application.attachment_filename = filename
+                application.attachment_mime_type = stored.get('mime_type', mime_type)
+                application.attachment_storage_json = json.dumps(stored)
+            submitting = action == 'submit'
+            save_application(application, grant, request.form.to_dict(), current_user, submit=submitting)
+        except GrantInputError as exc:
+            db.session.rollback()
+            saved_note = ' Your draft is saved.' if action == 'submit' and application.id and application.status == GrantApplication.STATUS_DRAFT else ''
+            flash(str(exc) + saved_note, 'danger')
+            form_values = request.form.to_dict()
+        else:
+            if submitting:
+                _notify_funder_of_application(application, cbo, grant)
+                flash(f'Your application was sent to {serialize_grant(grant)["funder_name"]}.', 'success')
+            else:
+                flash('Draft saved. You can come back and finish it any time before the deadline.', 'success')
+            return redirect(url_for('main.cbo_grant_application', grant_id=grant.id))
+
+    serialized = serialize_application(application) if application.id else {
+        'status': 'draft', 'status_label': 'Not started', 'editable': True,
+        'project_title': '', 'amount_requested': None, 'amount_label': '',
+        'answers': json.loads(application.answers_json or '{}'), 'qa': [],
+        'contact_name': application.contact_name, 'contact_phone': '', 'contact_email': application.contact_email,
+        'has_attachment': False, 'attachment_filename': '', 'funder_note': '',
+    }
+    if form_values:
+        serialized.update(
+            project_title=form_values.get('project_title', ''),
+            amount_requested=form_values.get('amount_requested', ''),
+            contact_name=form_values.get('contact_name', ''),
+            contact_phone=form_values.get('contact_phone', ''),
+            contact_email=form_values.get('contact_email', ''),
+            answers={key[len('answer_'):]: value for key, value in form_values.items() if key.startswith('answer_')},
+        )
     return render_template(
-        'cbo_peer_feed.html',
+        'cbo_grant_application.html',
         cbo=cbo,
-        peer_feed=feed,
-        q=query,
-        peer_search=peer_search,
-        map_pins=map_pins,
-        fit_map_to_pins=bool(peer_search and map_pins),
-        google_maps_api_key=get_google_maps_api_key(),
+        grant=serialize_grant(grant),
+        application=serialized,
+        questions=application_questions(grant),
+        funder_on_platform=bool(grant.funder and grant.funder.is_funder),
+        draft_seed=_grant_draft_seed(cbo, grant, current_user, autodraft=application.id is None),
     )
+
+
+def _grant_draft_seed(cbo, grant, user, *, autodraft: bool) -> dict:
+    fallback = grant_draft_fallback(cbo, grant)
+    leader = str(cbo.chairperson or cbo.program_director or '').strip()
+    pulls = dict(fallback.get('pulls') or {})
+    contact_pulls = []
+    for field, value in (
+        ('Chairperson', getattr(cbo, 'chairperson', '')),
+        ('Programme director', getattr(cbo, 'program_director', '')),
+        ('Finance lead', getattr(cbo, 'finance_lead', '')),
+        ('Email on the account', getattr(user, 'email', '')),
+    ):
+        text = str(value or '').strip()
+        if text:
+            contact_pulls.append({'field': field, 'value': text})
+    pulls['contact'] = contact_pulls
+    return {
+        'autodraft': autodraft,
+        'url': url_for('main.cbo_grant_draft', grant_id=grant.id),
+        'sources': fallback.get('sources') or [],
+        'pulls': pulls,
+        'fallback': {
+            'project_title': fallback.get('project_title') or '',
+            'amount_requested': fallback.get('amount_requested'),
+            'answers': fallback.get('answers') or {},
+            'contact_name': leader or str(getattr(user, 'display_name', '') or '').strip(),
+            'contact_phone': str(getattr(user, 'phone', '') or '').strip(),
+            'contact_email': str(getattr(user, 'email', '') or '').strip(),
+        },
+    }
+
+
+@main_bp.route('/cbo-grants/<int:grant_id>/draft', methods=['POST'])
+@login_required
+def cbo_grant_draft(grant_id):
+    if not (current_user.has_role('cbo') and current_user.cbo_id):
+        abort(403)
+    cbo = db.session.get(CBO, current_user.cbo_id)
+    grant = db.session.get(GrantOpportunity, grant_id)
+    if cbo is None or grant is None:
+        abort(404)
+    return jsonify(draft_grant_application(cbo, grant))
+
+
+@main_bp.route('/grant-applications/<int:application_id>/attachment')
+@login_required
+def grant_application_attachment(application_id):
+    application = GrantApplication.query.get_or_404(application_id)
+    grant = application.grant_opportunity
+    owns = current_user.has_role('cbo') and current_user.cbo_id == application.cbo_id
+    reviews = grant is not None and grant.funder_user_id == current_user.id and application.status != GrantApplication.STATUS_DRAFT
+    if not (owns or reviews):
+        abort(403)
+    stored = _application_attachment(application)
+    if not stored:
+        abort(404)
+    try:
+        file_bytes, mime_type = get_stored_file_bytes(
+            storage_backend=stored.get('storage_backend', 'local'),
+            stored_path=stored.get('stored_path', ''),
+            mime_type=application.attachment_mime_type or 'application/octet-stream',
+            storage_bucket=stored.get('storage_bucket', ''),
+            storage_object_path=stored.get('storage_object_path', ''),
+        )
+    except FileNotFoundError:
+        abort(404)
+    return send_file(BytesIO(file_bytes), mimetype=mime_type, download_name=application.attachment_filename or 'application-file')
+
+
+@main_bp.route('/funder/grants/<int:grant_id>/applications', methods=['GET', 'POST'])
+@login_required
+def funder_grant_applications(grant_id):
+    _require_funder()
+    grant = GrantOpportunity.query.filter_by(id=grant_id, funder_user_id=current_user.id).first_or_404()
+    if request.method == 'POST':
+        application = GrantApplication.query.filter_by(
+            id=request.form.get('application_id', type=int), grant_opportunity_id=grant.id,
+        ).first_or_404()
+        try:
+            award = decide_application(application, request.form.get('decision') or '', request.form.get('funder_note') or '')
+        except GrantInputError as exc:
+            db.session.rollback()
+            flash(str(exc), 'danger')
+        else:
+            if award is not None:
+                flash(f'{application.cbo.name} is awarded. The grant now shows in the funding network.', 'success')
+            else:
+                flash(f'Updated {application.cbo.name}.', 'success')
+        return redirect(url_for('main.funder_grant_applications', grant_id=grant.id, _anchor=f'application-{application.id}'))
+    applications = (
+        GrantApplication.query
+        .filter(GrantApplication.grant_opportunity_id == grant.id, GrantApplication.status != GrantApplication.STATUS_DRAFT)
+        .order_by(GrantApplication.submitted_at.desc())
+        .all()
+    )
+    return render_template(
+        'funder_grant_applications.html',
+        grant=serialize_grant(grant),
+        applications=[serialize_application(item) for item in applications],
+    )
+
+
+def _funder_grant_page_context(form_values: dict | None = None) -> dict:
+    grants = (
+        GrantOpportunity.query
+        .filter_by(funder_user_id=current_user.id)
+        .order_by(GrantOpportunity.created_at.desc())
+        .all()
+    )
+    awards = (
+        GrantAward.query
+        .filter_by(funder_user_id=current_user.id)
+        .order_by(GrantAward.award_year.desc(), GrantAward.created_at.desc())
+        .all()
+    )
+    cbo_choices = [
+        {'id': cbo.id, 'name': cbo.name, 'location': cbo.location or ''}
+        for cbo in _visible_cbo_query().order_by(CBO.name.asc()).all()
+    ]
+    return {
+        'grants': [
+            dict(
+                serialize_grant(grant),
+                application_count=sum(1 for item in grant.applications if item.status != GrantApplication.STATUS_DRAFT),
+                new_count=sum(1 for item in grant.applications if item.status == GrantApplication.STATUS_SUBMITTED),
+            )
+            for grant in grants
+        ],
+        'awards': [
+            {
+                'id': award.id,
+                'cbo_name': award.cbo.name if award.cbo else 'Organisation',
+                'cbo_url': url_for('main.cbo_profile', slug=award.cbo.slug) if award.cbo else '',
+                'amount_label': format_money(award.amount, award.currency) if award.amount else '',
+                'year': award.award_year,
+                'purpose': award.purpose or '',
+            }
+            for award in awards
+        ],
+        'cbo_choices': cbo_choices,
+        'interest_choices': FUNDER_INTEREST_CHOICES,
+        'form_values': form_values or {},
+        'current_year': datetime.utcnow().year,
+    }
+
+
+@main_bp.route('/funder/grants', methods=['GET', 'POST'])
+@login_required
+def funder_grants():
+    _require_funder()
+    ensure_funder_profile(current_user)
+    if request.method == 'POST':
+        action = request.form.get('action') or 'post_grant'
+        form = request.form.to_dict()
+        form['interest_areas'] = request.form.getlist('interest_areas')
+        try:
+            if action == 'record_award':
+                award = record_grant_award(current_user, form)
+                flash(f'Recorded your grant to {award.cbo.name}. It now shows in the funding network.', 'success')
+            else:
+                grant = save_grant_opportunity(current_user, form)
+                flash(f'"{grant.title}" is open. Matching organisations will see it in their grants feed.', 'success')
+        except GrantInputError as exc:
+            db.session.rollback()
+            flash(str(exc), 'danger')
+            return render_template('funder_grants.html', **_funder_grant_page_context(form if action != 'record_award' else None))
+        return redirect(url_for('main.funder_grants'))
+    return render_template('funder_grants.html', **_funder_grant_page_context())
+
+
+@main_bp.route('/funder/grants/<int:grant_id>/status', methods=['POST'])
+@login_required
+def update_funder_grant_status(grant_id):
+    _require_funder()
+    grant = GrantOpportunity.query.filter_by(id=grant_id, funder_user_id=current_user.id).first_or_404()
+    if request.form.get('action') == 'delete':
+        submitted = GrantApplication.query.filter(
+            GrantApplication.grant_opportunity_id == grant.id,
+            GrantApplication.status != GrantApplication.STATUS_DRAFT,
+        ).count()
+        if submitted:
+            flash('Organisations have applied to this call, so it cannot be deleted. Close it instead.', 'danger')
+            return redirect(url_for('main.funder_grants'))
+        GrantAward.query.filter_by(grant_opportunity_id=grant.id).update({'grant_opportunity_id': None})
+        db.session.delete(grant)
+        flash('Grant call deleted.', 'info')
+    else:
+        closing = grant.status == GrantOpportunity.STATUS_OPEN
+        grant.status = GrantOpportunity.STATUS_CLOSED if closing else GrantOpportunity.STATUS_OPEN
+        flash('Grant call closed.' if closing else 'Grant call reopened.', 'info')
+    db.session.commit()
+    return redirect(url_for('main.funder_grants'))
+
+
+@main_bp.route('/funder/awards/<int:award_id>/delete', methods=['POST'])
+@login_required
+def delete_funder_award(award_id):
+    _require_funder()
+    award = GrantAward.query.filter_by(id=award_id, funder_user_id=current_user.id).first_or_404()
+    db.session.delete(award)
+    db.session.commit()
+    flash('Grant record removed from the funding network.', 'info')
+    return redirect(url_for('main.funder_grants'))
 
 
 @main_bp.route('/api/feed/<int:activity_id>/like', methods=['POST'])

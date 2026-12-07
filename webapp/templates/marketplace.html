@@ -4,6 +4,38 @@
 {% from "_feed_post.html" import render_feed_post %}
 {% from "_ui_macros.html" import info_tip %}
 
+{% macro funding_web_toggle() %}
+{% if funding_network %}
+<div class="map-web-toggle" role="group" aria-label="Map view" data-active="map">
+  <span class="map-web-toggle__thumb" aria-hidden="true"></span>
+  <button type="button" data-stage-view="map" aria-pressed="true"><i class="fas fa-map-marker-alt" aria-hidden="true"></i> Map</button>
+  <button type="button" data-stage-view="web" aria-pressed="false"><i class="fas fa-diagram-project" aria-hidden="true"></i> Funding web</button>
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro funding_web_panel() %}
+{% if funding_network %}
+<div class="funding-web" id="fundingWeb" hidden>
+  <div class="funding-web__backdrop" aria-hidden="true"></div>
+  <svg class="grant-network__canvas funding-web__canvas" id="fundingWebCanvas" role="img" aria-label="Funding network of funders and the organisations they fund"></svg>
+  <div class="grant-network__tooltip" id="fundingWebTooltip" hidden></div>
+  <div class="grant-network__legend funding-web__legend" aria-hidden="true">
+    <span><i class="grant-dot grant-dot--funder"></i> Funder</span>
+    {% if funding_network.nodes | selectattr('is_viewer') | list %}
+    <span><i class="grant-dot grant-dot--viewer"></i> You</span>
+    <span><i class="grant-dot grant-dot--peer"></i> You funded them</span>
+    {% endif %}
+    <span><i class="grant-dot grant-dot--cbo"></i> Other organisation</span>
+  </div>
+  {% if funding_network.nodes | length < 2 %}
+  <p class="grant-network__empty">The funding web fills in as funders post grants and record who they have funded.</p>
+  {% endif %}
+  <script id="funding-web-data" type="application/json">{{ {'nodes': funding_network.nodes, 'links': funding_network.links} | tojson }}</script>
+</div>
+{% endif %}
+{% endmacro %}
+
 {% block content %}
 <div class="container container--browse">
   <div class="marketplace-header">
@@ -100,9 +132,11 @@
       <div class="marketplace-map-stage marketplace-map-stage--inset">
         <div class="marketplace-map-toolbar">
           <span class="marketplace-map-pill-wrap with-tip"><span class="marketplace-map-pill">{{ map_pins | length }} pinned</span> {{ info_tip('Each pin is an organisation. Tap a pin to preview its profile. Pins update to match your search.', align='start') }}</span>
+          {{ funding_web_toggle() }}
         </div>
         <div class="marketplace-map-overlays" id="marketplaceMapOverlays" aria-hidden="true"></div>
         <div id="marketplaceMap" class="marketplace-map-canvas marketplace-map-canvas--full"></div>
+        {{ funding_web_panel() }}
       </div>
       {% endif %}
       <div class="marketplace-map-loading-frame" aria-hidden="true">
@@ -123,27 +157,33 @@
     </div>
 
     {% if show_interest_feed %}
-    <section class="interest-reel interest-reel--dock" aria-label="Updates matching your funding interests">
-      <div class="interest-reel__header">
-        <h2 class="with-tip">Interest feed {{ info_tip('Recent posts and profile updates from organisations that match the funding interests on your funder profile.') }}</h2>
+    <section class="interest-reel interest-reel--dock" id="interestReel" aria-label="Updates matching your funding interests">
+      <div class="web-dossier" id="webDossier" hidden></div>
+      <div class="interest-reel__feed" id="interestFeedBody">
+        <div class="interest-reel__header">
+          <h2 class="with-tip">Interest feed {{ info_tip('Recent posts and profile updates from organisations that match the funding interests on your funder profile. Open the funding web and hover an organisation to see who funded whom, and for how much.') }}</h2>
+        </div>
+        <p class="interest-reel__web-hint" id="interestWebHint" hidden>Hover a circle to preview it. Click to pin the card, so it stays while you look at other circles. Scroll to zoom in on the funding web.</p>
+        {% if interest_highlights %}
+        <div class="interest-reel__track">
+          {% for item in interest_highlights %}
+          {{ render_feed_post(item, 'market-' ~ loop.index) }}
+          {% endfor %}
+        </div>
+        {% else %}
+        <p class="interest-reel__empty">No recent updates yet from organisations that match these interests. New organisations and profile posts will show up here.</p>
+        {% endif %}
       </div>
-      {% if interest_highlights %}
-      <div class="interest-reel__track">
-        {% for item in interest_highlights %}
-        {{ render_feed_post(item, 'market-' ~ loop.index) }}
-        {% endfor %}
-      </div>
-      {% else %}
-      <p class="interest-reel__empty">No recent updates yet from organisations that match these interests. New organisations and profile posts will show up here.</p>
-      {% endif %}
     </section>
     {% else %}
     <div class="marketplace-map-stage">
       <div class="marketplace-map-toolbar">
         <span class="marketplace-map-pill-wrap with-tip"><span class="marketplace-map-pill">{{ map_pins | length }} pinned</span> {{ info_tip('Each pin is an organisation. Tap a pin to preview its profile. Pins update to match your search.', align='start') }}</span>
+        {{ funding_web_toggle() }}
       </div>
       <div class="marketplace-map-overlays" id="marketplaceMapOverlays" aria-hidden="true"></div>
       <div id="marketplaceMap" class="marketplace-map-canvas marketplace-map-canvas--full"></div>
+      {{ funding_web_panel() }}
     </div>
     {% endif %}
   </section>
@@ -245,6 +285,10 @@
 {% endblock %}
 
 {% block scripts %}
+{% if funding_network %}
+<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+<script src="{{ url_for('static', filename='js/funding_network.js') }}?v=20261206j"></script>
+{% endif %}
 <script>
 const mapModal = document.getElementById('cboMapModal');
 const mapModalTitle = document.getElementById('cboMapModalTitle');
@@ -2301,6 +2345,7 @@ async function mountMarketplaceFlatMap(mapElement) {
   map.addListener('idle', scheduleAnalysisCardPositionUpdate);
   placeFlatMarkers(map);
   google.maps.event.addListenerOnce(map, 'idle', () => {
+    fundingWebProjectionOverlay();
     if (aiSearchActive) {
       renderGeminiMapResults();
       return;
@@ -2426,6 +2471,7 @@ function initializeMarketplaceExperience() {
     clearMarketplaceMapState();
   }
   syncMarketplaceElements();
+  syncFundingWeb();
   window.requestAnimationFrame(syncMarketplaceLoadingTrackGeometry);
   hydrateScoreBars(marketplaceRoot || document);
   bindMarketplaceControls();
@@ -2471,6 +2517,451 @@ function initializeMarketplaceExperience() {
     });
   });
 }
+
+const FUNDING_WEB_PIN_LIFT = 24;
+const FUNDING_WEB_BACKDROP_MS = 750;
+let fundingWebPanel = null;
+let fundingWebNetwork = null;
+let webNodeById = new Map();
+let dossierStack = [];
+let fundingWebOverlay = null;
+let fundingWebResize = null;
+let stageView = 'map';
+let stageViewBusy = false;
+
+function waitFor(ms) {
+  return new Promise(resolve => window.setTimeout(resolve, ms));
+}
+
+function nextFrame() {
+  return new Promise(resolve => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+}
+
+function syncFundingWeb() {
+  const panel = document.getElementById('fundingWeb');
+  if (panel === fundingWebPanel) {
+    return;
+  }
+  fundingWebPanel = panel;
+  fundingWebNetwork = null;
+  stageView = 'map';
+  if (fundingWebResize) {
+    fundingWebResize.disconnect();
+    fundingWebResize = null;
+  }
+}
+
+function fundingWebProjectionOverlay() {
+  if (!marketplaceMapInstance || isGlobeMap() || !window.google || !google.maps || !google.maps.OverlayView) {
+    return null;
+  }
+  if (fundingWebOverlay && fundingWebOverlay.getMap() === marketplaceMapInstance) {
+    return fundingWebOverlay;
+  }
+  const overlay = new google.maps.OverlayView();
+  overlay.onAdd = () => {};
+  overlay.draw = () => {};
+  overlay.onRemove = () => {};
+  overlay.setMap(marketplaceMapInstance);
+  fundingWebOverlay = overlay;
+  return overlay;
+}
+
+function fundingWebProjector() {
+  const overlay = fundingWebProjectionOverlay();
+  const projection = overlay && overlay.getProjection();
+  const mapElement = document.getElementById('marketplaceMap');
+  if (!projection || !mapElement) {
+    return null;
+  }
+  const offsetX = mapElement.offsetLeft;
+  const offsetY = mapElement.offsetTop;
+  return node => {
+    if (node.lat == null || node.lng == null) {
+      return null;
+    }
+    const point = projection.fromLatLngToContainerPixel(new google.maps.LatLng(Number(node.lat), Number(node.lng)));
+    return point ? { x: point.x + offsetX, y: point.y + offsetY - FUNDING_WEB_PIN_LIFT } : null;
+  };
+}
+
+async function readyFundingWebProjector() {
+  if (!fundingWebProjectionOverlay()) {
+    return null;
+  }
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const projector = fundingWebProjector();
+    if (projector) {
+      return projector;
+    }
+    await waitFor(30);
+  }
+  return null;
+}
+
+function openFundingWebProfile(node) {
+  if (!node.profile_url) {
+    return;
+  }
+  const link = document.createElement('a');
+  link.href = node.profile_url;
+  link.dataset.feedProfile = node.profile_url;
+  link.hidden = true;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  const title = document.getElementById('feedProfileTitle');
+  if (title) {
+    title.textContent = node.name || 'Organisation profile';
+  }
+}
+
+function escapeWebText(value) {
+  return String(value ?? '').replace(/[&<>"']/g, char => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[char]));
+}
+
+function webGiftMeta(item) {
+  const bits = [];
+  if (item.place) bits.push(item.place);
+  if (item.years) bits.push(String(item.years));
+  if (item.grants) bits.push(`${item.grants} grant${item.grants === 1 ? '' : 's'}`);
+  return bits.join(' · ');
+}
+
+function webPartyRow(item, hidePurpose) {
+  const meta = webGiftMeta(item);
+  const purpose = !hidePurpose && item.purpose ? `<small class="web-brief__purpose">${escapeWebText(item.purpose)}</small>` : '';
+  return `<button type="button" class="web-brief__row" data-web-node="${escapeWebText(item.id)}">
+    <span>
+      <strong>${escapeWebText(item.name)}</strong>
+      ${meta ? `<small>${escapeWebText(meta)}</small>` : ''}
+      <small class="web-brief__open">Open this card</small>
+      ${purpose}
+    </span>
+    <em>${escapeWebText(item.amount_label || 'Amount unrecorded')}</em>
+  </button>`;
+}
+
+function webCallCard(call) {
+  const facts = [call.amount_label, call.deadline_label, call.region].filter(Boolean).join(' · ');
+  const chips = (call.interests || []).map(label => `<em>${escapeWebText(label)}</em>`).join('');
+  return `<article class="web-brief__call">
+    <strong>${escapeWebText(call.title)}</strong>
+    ${facts ? `<span>${escapeWebText(facts)}</span>` : ''}
+    ${chips ? `<p class="web-brief__chips">${chips}</p>` : ''}
+  </article>`;
+}
+
+function webCrumb(stack) {
+  const parts = ['<button type="button" data-dossier-root>Funding web</button>'];
+  stack.forEach((item, index) => {
+    const last = index === stack.length - 1;
+    parts.push(last
+      ? `<span>${escapeWebText(item.name)}</span>`
+      : `<button type="button" data-dossier-jump="${index}">${escapeWebText(item.name)}</button>`);
+  });
+  return `<p class="web-dossier__crumb">${parts.join('<i aria-hidden="true">›</i>')}</p>`;
+}
+
+function webDossierHtml(node, pinned, stack) {
+  const funder = node.type === 'funder';
+  const count = funder ? (node.grantees || []).length : (node.funders || []).length;
+  const money = node.total_label || 'Amount not recorded';
+  const headline = funder
+    ? `${money} moved · ${count} organisation${count === 1 ? '' : 's'}${node.open_grants ? ` · ${node.open_grants} open grant${node.open_grants === 1 ? '' : 's'}` : ''}`
+    : `${money} received · ${count} funder${count === 1 ? '' : 's'}`;
+  const chips = (node.focus || []).map(label => `<em>${escapeWebText(label)}</em>`).join('');
+  const parties = funder ? (node.grantees || []) : (node.funders || []);
+  const sharedPurpose = [...new Set(parties.map(item => item.purpose).filter(Boolean))];
+  const samePurpose = sharedPurpose.length === 1 ? sharedPurpose[0] : '';
+  const partyTitle = funder ? 'Who they have funded' : 'Who has funded them';
+  const emptyParties = funder
+    ? 'No grants recorded for this funder yet.'
+    : 'No grants recorded for this organisation yet.';
+  const calls = funder ? (node.calls || []) : [];
+  const notes = [];
+  if (node.is_viewer) notes.push('This is you.');
+  if (node.is_grantee) notes.push('You have funded this organisation.');
+  if (!funder && node.org_type) notes.push(node.org_type);
+  if (!funder && node.badge) notes.push(`${node.badge} data badge`);
+  if (!funder && node.score) notes.push(`Impact score ${node.score}`);
+  const parent = stack.length > 1 ? stack[stack.length - 2] : null;
+  const backLabel = parent ? `Back to ${parent.name}` : 'Interest feed';
+  const state = pinned
+    ? 'Pinned. This card stays while you hover other circles. Click a name below to open that card.'
+    : 'Preview. Click the circle to pin this card.';
+  return `<div class="web-dossier__bar">
+      <div>
+        <h2>${pinned ? 'Pinned from the funding web' : 'From the funding web'}</h2>
+        <p class="web-dossier__state">${escapeWebText(state)}</p>
+      </div>
+      <button type="button" class="web-dossier__back" data-dossier-back>${escapeWebText(backLabel)}</button>
+    </div>
+    <div class="web-dossier__scroll">
+      ${webCrumb(stack)}
+      <article class="web-brief">
+        <p class="web-brief__eyebrow"><i class="web-brief__dot web-brief__dot--${funder ? 'funder' : 'cbo'}"></i> ${funder ? 'Funder' : 'Organisation'}</p>
+        <h3>${escapeWebText(node.name)}</h3>
+        ${node.place ? `<p class="web-brief__place">${escapeWebText(node.place)}</p>` : ''}
+        <p class="web-brief__stat">${escapeWebText(headline)}</p>
+        ${notes.length ? `<p class="web-brief__notes">${escapeWebText(notes.join(' · '))}</p>` : ''}
+        ${samePurpose ? `<p class="web-brief__notes">${escapeWebText(samePurpose)}</p>` : ''}
+        ${chips ? `<p class="web-brief__chips">${chips}</p>` : ''}
+        ${node.summary ? `<p class="web-brief__summary">${escapeWebText(node.summary)}</p>` : ''}
+        ${!funder && node.profile_url ? `<button type="button" class="web-brief__profile" data-dossier-profile="${escapeWebText(node.id)}">View profile</button>` : ''}
+      </article>
+      <section class="web-brief__section">
+        <h4>${partyTitle}</h4>
+        ${parties.length ? parties.map(item => webPartyRow(item, Boolean(samePurpose))).join('') : `<p class="web-brief__empty">${emptyParties}</p>`}
+      </section>
+      ${calls.length ? `<section class="web-brief__section"><h4>Open calls</h4>${calls.map(webCallCard).join('')}</section>` : ''}
+      <p class="web-brief__zoom">Scroll to zoom in on the funding web. Larger grants show their amount first. Closer still, places and years appear. Those figures come from recorded awards and the organisation’s profile.</p>
+    </div>`;
+}
+
+function showWebDossier(node, pinned) {
+  const dossier = document.getElementById('webDossier');
+  const feed = document.getElementById('interestFeedBody');
+  const hint = document.getElementById('interestWebHint');
+  if (!dossier || !feed) return;
+  if (!node) {
+    dossierStack = [];
+    dossier.hidden = true;
+    dossier.innerHTML = '';
+    feed.hidden = false;
+    if (hint) hint.hidden = stageView !== 'web';
+    return;
+  }
+  feed.hidden = true;
+  if (hint) hint.hidden = true;
+  dossier.hidden = false;
+  dossier.innerHTML = webDossierHtml(node, Boolean(pinned), dossierStack);
+  const scroll = dossier.querySelector('.web-dossier__scroll');
+  if (scroll) {
+    scroll.classList.add('is-entering');
+    scroll.scrollTop = 0;
+  }
+}
+
+function rememberDossier(node, { replace }) {
+  if (replace || !dossierStack.length || (dossierStack.length === 1 && dossierStack[0].id === node.id)) {
+    dossierStack = [{ id: node.id, name: node.name }];
+    return;
+  }
+  if (dossierStack[dossierStack.length - 1].id !== node.id) {
+    dossierStack.push({ id: node.id, name: node.name });
+  }
+}
+
+function pinWebNode(node) {
+  if (!fundingWebNetwork || !node) return;
+  const wasPinned = fundingWebNetwork.pinned === node.id;
+  if (wasPinned) {
+    fundingWebNetwork.setPinned('');
+    showWebDossier(null, false);
+    return;
+  }
+  fundingWebNetwork.setPinned(node.id);
+  dossierStack = [{ id: node.id, name: node.name }];
+  showWebDossier(node, true);
+}
+
+function openDossierNode(node) {
+  if (!fundingWebNetwork || !node) return;
+  rememberDossier(node, { replace: false });
+  fundingWebNetwork.setPinned(node.id);
+  fundingWebNetwork.highlight(node.id);
+  showWebDossier(node, true);
+}
+
+function stepDossierBack() {
+  if (!fundingWebNetwork) return;
+  if (dossierStack.length > 1) {
+    dossierStack.pop();
+    const previous = webNodeById.get(dossierStack[dossierStack.length - 1].id);
+    if (previous) {
+      fundingWebNetwork.setPinned(previous.id);
+      fundingWebNetwork.highlight(previous.id);
+      showWebDossier(previous, true);
+      return;
+    }
+  }
+  fundingWebNetwork.setPinned('');
+  fundingWebNetwork.highlight('');
+  showWebDossier(null, false);
+}
+
+function ensureFundingWebNetwork() {
+  if (fundingWebNetwork || !fundingWebPanel || !window.KumbuFundingNetwork) {
+    return fundingWebNetwork;
+  }
+  const dataNode = document.getElementById('funding-web-data');
+  const data = dataNode ? JSON.parse(dataNode.textContent || '{}') : {};
+  webNodeById = new Map((data.nodes || []).map(node => [node.id, node]));
+  fundingWebNetwork = window.KumbuFundingNetwork.mount({
+    container: fundingWebPanel,
+    svg: document.getElementById('fundingWebCanvas'),
+    tooltip: document.getElementById('fundingWebTooltip'),
+    data,
+    padTop: 48,
+    padBottom: 36,
+    padSide: 12,
+    maxScale: 2.6,
+    loosen: 1.62,
+    funderClickHint: 'click to pin their record',
+    cboClickHint: 'click to pin their record',
+    onNodeHover: node => {
+      if (!fundingWebNetwork || fundingWebNetwork.pinned) return;
+      dossierStack = [{ id: node.id, name: node.name }];
+      showWebDossier(node, false);
+    },
+    onNodeLeave: () => {
+      if (fundingWebNetwork && fundingWebNetwork.pinned) return;
+      showWebDossier(null, false);
+    },
+    onFunderClick: pinWebNode,
+    onCboClick: pinWebNode,
+    onBackgroundClick: () => {
+      if (!fundingWebNetwork || !fundingWebNetwork.pinned) return;
+      fundingWebNetwork.setPinned('');
+      dossierStack = [];
+      showWebDossier(null, false);
+    },
+  });
+  let resizeTimer = 0;
+  fundingWebResize = new ResizeObserver(() => {
+    window.clearTimeout(resizeTimer);
+    resizeTimer = window.setTimeout(() => {
+      if (stageView === 'web' && fundingWebNetwork && !fundingWebNetwork.animating) {
+        fundingWebNetwork.render();
+      }
+    }, 160);
+  });
+  fundingWebResize.observe(fundingWebPanel);
+  return fundingWebNetwork;
+}
+
+function setStageToggle(toggle, view) {
+  toggle.dataset.active = view;
+  toggle.querySelectorAll('[data-stage-view]').forEach(button => {
+    button.setAttribute('aria-pressed', button.dataset.stageView === view ? 'true' : 'false');
+  });
+}
+
+async function setStageView(view, button) {
+  const panel = fundingWebPanel;
+  const stage = panel ? panel.closest('.marketplace-map-stage') : null;
+  const toggle = button.closest('.map-web-toggle');
+  if (!panel || !stage || view === stageView || stageViewBusy) {
+    return;
+  }
+  stageViewBusy = true;
+  stageView = view;
+  setStageToggle(toggle, view);
+  closeHoverCard();
+
+  const stageRect = stage.getBoundingClientRect();
+  const buttonRect = button.getBoundingClientRect();
+  panel.style.setProperty('--web-ox', `${buttonRect.left + buttonRect.width / 2 - stageRect.left}px`);
+  panel.style.setProperty('--web-oy', `${buttonRect.top + buttonRect.height / 2 - stageRect.top}px`);
+
+  try {
+    if (view === 'web') {
+      const projector = await readyFundingWebProjector();
+      panel.hidden = false;
+      const network = ensureFundingWebNetwork();
+      await nextFrame();
+      stage.classList.add('is-web');
+      panel.classList.add('is-open');
+      if (network) {
+        await network.animateIn(projector);
+      }
+      const hint = document.getElementById('interestWebHint');
+      const feed = document.getElementById('interestFeedBody');
+      if (hint && feed && !feed.hidden) hint.hidden = false;
+    } else {
+      if (fundingWebNetwork) fundingWebNetwork.setPinned('');
+      dossierStack = [];
+      showWebDossier(null, false);
+      const network = fundingWebNetwork;
+      const flight = network ? network.animateOut(fundingWebProjector()) : Promise.resolve();
+      await waitFor(network ? 480 : 0);
+      panel.classList.remove('is-open');
+      stage.classList.remove('is-web');
+      await Promise.all([flight, waitFor(FUNDING_WEB_BACKDROP_MS)]);
+      panel.hidden = true;
+    }
+  } finally {
+    stageViewBusy = false;
+  }
+}
+
+const webDossier = document.getElementById('webDossier');
+if (webDossier) {
+  webDossier.addEventListener('click', event => {
+    if (event.target.closest('[data-dossier-back]')) {
+      stepDossierBack();
+      return;
+    }
+    if (event.target.closest('[data-dossier-root]')) {
+      if (fundingWebNetwork) {
+        fundingWebNetwork.setPinned('');
+        fundingWebNetwork.highlight('');
+      }
+      showWebDossier(null, false);
+      return;
+    }
+    const jump = event.target.closest('[data-dossier-jump]');
+    if (jump && fundingWebNetwork) {
+      const index = Number(jump.dataset.dossierJump);
+      const target = dossierStack[index];
+      const node = target ? webNodeById.get(target.id) : null;
+      if (node) {
+        dossierStack = dossierStack.slice(0, index + 1);
+        fundingWebNetwork.setPinned(node.id);
+        fundingWebNetwork.highlight(node.id);
+        showWebDossier(node, true);
+      }
+      return;
+    }
+    const profile = event.target.closest('[data-dossier-profile]');
+    if (profile) {
+      const node = webNodeById.get(profile.dataset.dossierProfile);
+      if (node) openFundingWebProfile(node);
+      return;
+    }
+    const row = event.target.closest('[data-web-node]');
+    if (!row || !fundingWebNetwork) return;
+    const node = webNodeById.get(row.dataset.webNode);
+    if (!node) return;
+    openDossierNode(node);
+  });
+  webDossier.addEventListener('mouseover', event => {
+    const row = event.target.closest('[data-web-node]');
+    if (row && fundingWebNetwork && !fundingWebNetwork.animating) {
+      fundingWebNetwork.highlight(row.dataset.webNode);
+    }
+  });
+  webDossier.addEventListener('mouseleave', () => {
+    if (fundingWebNetwork && !fundingWebNetwork.animating) {
+      fundingWebNetwork.highlight(fundingWebNetwork.pinned);
+    }
+  });
+}
+
+document.addEventListener('click', event => {
+  const button = event.target.closest('[data-stage-view]');
+  if (button) {
+    setStageView(button.dataset.stageView, button);
+  }
+});
+document.addEventListener('pointerover', event => {
+  if (event.target.closest('.map-web-toggle')) {
+    fundingWebProjectionOverlay();
+  }
+});
 
 window.addEventListener('resize', () => {
   syncMarketplaceLoadingTrackGeometry();

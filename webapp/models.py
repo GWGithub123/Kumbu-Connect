@@ -587,6 +587,95 @@ class UiTranslation(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
+class GrantOpportunity(db.Model):
+    """An open call for grant applications, posted by a funder on Kumbu or recorded for an outside funder."""
+    __tablename__ = 'grant_opportunities'
+
+    STATUS_OPEN = 'open'
+    STATUS_CLOSED = 'closed'
+
+    id = db.Column(db.Integer, primary_key=True)
+    funder_user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True, index=True)
+    funder_name = db.Column(db.String(255), nullable=False, default='')
+    title = db.Column(db.String(255), nullable=False, default='')
+    summary = db.Column(db.Text, default='')
+    eligibility = db.Column(db.Text, default='')
+    interest_areas_json = db.Column(db.Text, default='[]')
+    regions_json = db.Column(db.Text, default='[]')
+    questions_json = db.Column(db.Text, default='[]')
+    amount_min = db.Column(db.Float, nullable=True)
+    amount_max = db.Column(db.Float, nullable=True)
+    currency = db.Column(db.String(12), default='KES')
+    deadline = db.Column(db.Date, nullable=True)
+    application_url = db.Column(db.String(500), default='')
+    status = db.Column(db.String(20), nullable=False, default=STATUS_OPEN)
+    source = db.Column(db.String(20), nullable=False, default='funder')
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    funder = db.relationship('User', backref=db.backref('grant_opportunities', lazy=True), foreign_keys=[funder_user_id])
+
+
+class GrantApplication(db.Model):
+    """A CBO's application to one grant call. One per organisation per call."""
+    __tablename__ = 'grant_applications'
+    __table_args__ = (
+        db.UniqueConstraint('grant_opportunity_id', 'cbo_id', name='uq_grant_application_grant_cbo'),
+    )
+
+    STATUS_DRAFT = 'draft'
+    STATUS_SUBMITTED = 'submitted'
+    STATUS_REVIEWING = 'under_review'
+    STATUS_AWARDED = 'awarded'
+    STATUS_DECLINED = 'declined'
+
+    id = db.Column(db.Integer, primary_key=True)
+    grant_opportunity_id = db.Column(db.Integer, db.ForeignKey('grant_opportunities.id'), nullable=False, index=True)
+    cbo_id = db.Column(db.Integer, db.ForeignKey('cbos.id'), nullable=False, index=True)
+    author_user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
+    status = db.Column(db.String(20), nullable=False, default=STATUS_DRAFT)
+    project_title = db.Column(db.String(255), default='')
+    amount_requested = db.Column(db.Float, nullable=True)
+    currency = db.Column(db.String(12), default='KES')
+    answers_json = db.Column(db.Text, default='{}')
+    contact_name = db.Column(db.String(255), default='')
+    contact_phone = db.Column(db.String(64), default='')
+    contact_email = db.Column(db.String(255), default='')
+    attachment_filename = db.Column(db.String(255), default='')
+    attachment_mime_type = db.Column(db.String(100), default='')
+    attachment_storage_json = db.Column(db.Text, default='{}')
+    funder_note = db.Column(db.Text, default='')
+    submitted_at = db.Column(db.DateTime, nullable=True)
+    decided_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    grant_opportunity = db.relationship('GrantOpportunity', backref=db.backref('applications', lazy=True, cascade='all, delete-orphan'), foreign_keys=[grant_opportunity_id])
+    cbo = db.relationship('CBO', backref=db.backref('grant_applications', lazy=True, cascade='all, delete-orphan'), foreign_keys=[cbo_id])
+    author = db.relationship('User', foreign_keys=[author_user_id])
+
+
+class GrantAward(db.Model):
+    """Money a funder gave a CBO. These are the links in the funding network."""
+    __tablename__ = 'grant_awards'
+
+    id = db.Column(db.Integer, primary_key=True)
+    funder_user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True, index=True)
+    funder_name = db.Column(db.String(255), nullable=False, default='')
+    cbo_id = db.Column(db.Integer, db.ForeignKey('cbos.id'), nullable=False, index=True)
+    grant_opportunity_id = db.Column(db.Integer, db.ForeignKey('grant_opportunities.id'), nullable=True)
+    amount = db.Column(db.Float, nullable=True)
+    currency = db.Column(db.String(12), default='KES')
+    award_year = db.Column(db.Integer, nullable=True)
+    purpose = db.Column(db.String(255), default='')
+    source = db.Column(db.String(20), nullable=False, default='funder')
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    funder = db.relationship('User', foreign_keys=[funder_user_id])
+    cbo = db.relationship('CBO', backref=db.backref('grant_awards', lazy=True, cascade='all, delete-orphan'), foreign_keys=[cbo_id])
+    grant_opportunity = db.relationship('GrantOpportunity', backref=db.backref('awards', lazy=True), foreign_keys=[grant_opportunity_id])
+
+
 class CBOActivityComment(db.Model):
     """A short note from one CBO on another organisation's feed post."""
     __tablename__ = 'cbo_activity_comments'

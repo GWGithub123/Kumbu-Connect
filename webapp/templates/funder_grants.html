@@ -1,0 +1,176 @@
+{% extends "base.html" %}
+{% block title %}Grant calls — Kumbu Connect{% endblock %}
+
+{% block content %}
+{% set values = form_values or {} %}
+<div class="container container--browse funder-workspace funder-profile-page funder-grants-page">
+  <section class="funder-workspace-hero">
+    <div>
+      <p class="funder-workspace-hero__eyebrow">Grant calls</p>
+      <h1>Post grants and show who you fund</h1>
+    </div>
+    <p class="funder-workspace-hero__lede">Open calls appear in the grants feed of every organisation whose work and region fit.<br>Grants you record become links in the funding network that CBOs see.</p>
+  </section>
+
+  <div class="funder-profile-board">
+    <form method="POST" class="funder-section funder-section--span funder-grant-form">
+      <input type="hidden" name="action" value="post_grant">
+      <div class="funder-section__head">
+        <h2><i class="fas fa-bullhorn" aria-hidden="true"></i> Post a grant call</h2>
+        <p>Organisations see the title, what it funds, the amount, and the deadline.</p>
+      </div>
+      <div class="funder-profile-grid funder-profile-grid--org">
+        <div class="form-group funder-grant-form__wide">
+          <label for="grant_title">Title</label>
+          <input type="text" id="grant_title" name="title" value="{{ values.title or '' }}" placeholder="Community water points 2027" required maxlength="255">
+        </div>
+        <div class="form-group funder-grant-form__wide">
+          <label for="grant_summary">What it funds</label>
+          <textarea id="grant_summary" name="summary" rows="3" required placeholder="Small grants for community groups that build or repair water points and train local committees to run them.">{{ values.summary or '' }}</textarea>
+        </div>
+        <div class="form-group">
+          <label for="grant_amount_min">Smallest award</label>
+          <input type="text" inputmode="decimal" id="grant_amount_min" name="amount_min" value="{{ values.amount_min or '' }}" placeholder="50,000">
+        </div>
+        <div class="form-group">
+          <label for="grant_amount_max">Largest award</label>
+          <input type="text" inputmode="decimal" id="grant_amount_max" name="amount_max" value="{{ values.amount_max or '' }}" placeholder="500,000">
+        </div>
+        <div class="form-group">
+          <label for="grant_currency">Currency</label>
+          <select id="grant_currency" name="currency">
+            {% for code in ['KES', 'USD', 'EUR', 'GBP'] %}
+            <option value="{{ code }}" {% if (values.currency or 'KES') == code %}selected{% endif %}>{{ code }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="grant_deadline">Deadline</label>
+          <input type="date" id="grant_deadline" name="deadline" value="{{ values.deadline or '' }}">
+        </div>
+        <div class="form-group">
+          <label for="grant_regions">Regions</label>
+          <input type="text" id="grant_regions" name="regions" value="{{ values.regions or '' }}" placeholder="Kisumu, Siaya. Leave blank for all of Kenya">
+        </div>
+        <div class="form-group">
+          <label for="grant_url">Application link</label>
+          <input type="text" id="grant_url" name="application_url" value="{{ values.application_url or '' }}" placeholder="https://">
+        </div>
+        <div class="form-group funder-grant-form__wide">
+          <label for="grant_eligibility">Who can apply</label>
+          <textarea id="grant_eligibility" name="eligibility" rows="2" placeholder="Registered CBOs with at least one year of activity.">{{ values.eligibility or '' }}</textarea>
+        </div>
+        <div class="form-group funder-grant-form__wide">
+          <label for="grant_questions">Your own questions <span class="funder-section__hint">(optional, one per line)</span></label>
+          <textarea id="grant_questions" name="questions" rows="3" placeholder="How will the community keep the water point running after the grant ends?">{{ values.questions or '' }}</textarea>
+          <small class="funder-section__hint">Every application already covers the project, the need, who it reaches, the budget, the timeline, and how success is measured.</small>
+        </div>
+      </div>
+      <fieldset class="funder-grant-form__areas">
+        <legend class="funder-section__hint">Areas this grant funds. Organisations working in these areas see it first.</legend>
+        <div class="funder-interest-grid">
+          {% for value, label in interest_choices %}
+          <label class="funder-interest-chip">
+            <input type="checkbox" name="interest_areas" value="{{ value }}" {% if value in (values.interest_areas or []) %}checked{% endif %}>
+            <span class="funder-interest-chip__mark" aria-hidden="true"></span>
+            <span>{{ label }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </fieldset>
+      <div class="funder-grant-form__actions">
+        <button type="submit" class="btn btn-primary"><i class="fas fa-paper-plane" aria-hidden="true"></i> Post grant call</button>
+      </div>
+    </form>
+
+    <section class="funder-section">
+      <div class="funder-section__head">
+        <h2><i class="fas fa-list" aria-hidden="true"></i> Your grant calls</h2>
+        <p>Close a call when you stop taking applications.</p>
+      </div>
+      {% if grants %}
+      <ul class="funder-grant-list">
+        {% for grant in grants %}
+        <li>
+          <div>
+            <strong>{{ grant.title }}</strong>
+            <span>{% if grant.amount_label %}{{ grant.amount_label }} · {% endif %}{{ grant.deadline_label }} · {{ grant.region_label }}</span>
+            <span class="funder-grant-list__status funder-grant-list__status--{{ 'open' if grant.is_open else 'closed' }}">{{ 'Open' if grant.is_open else 'Closed' }}</span>
+            <a class="funder-grant-list__apps" href="{{ url_for('main.funder_grant_applications', grant_id=grant.id) }}">
+              {{ grant.application_count }} application{{ '' if grant.application_count == 1 else 's' }}{% if grant.new_count %} · <strong>{{ grant.new_count }} new</strong>{% endif %}
+            </a>
+          </div>
+          <form method="POST" action="{{ url_for('main.update_funder_grant_status', grant_id=grant.id) }}" class="funder-grant-list__actions">
+            <button type="submit" name="action" value="toggle" class="btn btn-sm btn-outline">{{ 'Close' if grant.status == 'open' else 'Reopen' }}</button>
+            <button type="submit" name="action" value="delete" class="btn btn-sm btn-outline" onclick="return confirm('Delete this grant call?')">Delete</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="funder-section__hint">You have not posted a grant call yet.</p>
+      {% endif %}
+    </section>
+
+    <section class="funder-section">
+      <div class="funder-section__head">
+        <h2><i class="fas fa-diagram-project" aria-hidden="true"></i> Organisations you have funded</h2>
+        <p>Each record draws a line from you to that organisation in the funding network.</p>
+      </div>
+      <form method="POST" class="funder-award-form">
+        <input type="hidden" name="action" value="record_award">
+        <div class="form-group">
+          <label for="award_cbo">Organisation</label>
+          <select id="award_cbo" name="cbo_id" required>
+            <option value="">Choose an organisation</option>
+            {% for choice in cbo_choices %}
+            <option value="{{ choice.id }}">{{ choice.name }}{% if choice.location %} · {{ choice.location }}{% endif %}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="funder-award-form__row">
+          <div class="form-group">
+            <label for="award_amount">Amount</label>
+            <input type="text" inputmode="decimal" id="award_amount" name="amount" placeholder="250,000">
+          </div>
+          <div class="form-group">
+            <label for="award_currency">Currency</label>
+            <select id="award_currency" name="currency">
+              {% for code in ['KES', 'USD', 'EUR', 'GBP'] %}<option value="{{ code }}">{{ code }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="award_year">Year</label>
+            <input type="number" id="award_year" name="award_year" min="1990" max="{{ current_year + 1 }}" value="{{ current_year }}">
+          </div>
+        </div>
+        {% if grants %}
+        <div class="form-group">
+          <label for="award_grant">From grant call</label>
+          <select id="award_grant" name="grant_opportunity_id">
+            <option value="">Not tied to a call</option>
+            {% for grant in grants %}<option value="{{ grant.id }}">{{ grant.title }}</option>{% endfor %}
+          </select>
+        </div>
+        {% endif %}
+        <button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-plus" aria-hidden="true"></i> Record grant</button>
+      </form>
+      {% if awards %}
+      <ul class="funder-grant-list">
+        {% for award in awards %}
+        <li>
+          <div>
+            <strong>{% if award.cbo_url %}<a href="{{ award.cbo_url }}">{{ award.cbo_name }}</a>{% else %}{{ award.cbo_name }}{% endif %}</strong>
+            <span>{{ [award.amount_label, award.year, award.purpose] | select | join(' · ') }}</span>
+          </div>
+          <form method="POST" action="{{ url_for('main.delete_funder_award', award_id=award.id) }}">
+            <button type="submit" class="btn btn-sm btn-outline" onclick="return confirm('Remove this grant record?')">Remove</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}

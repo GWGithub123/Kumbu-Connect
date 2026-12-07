@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Applications: {{ grant.title }} — Kumbu Connect{% endblock %}
+
+{% block content %}
+<div class="container container--browse grant-apply-page">
+  <a class="grant-apply__back" href="{{ url_for('main.funder_grants') }}"><i class="fas fa-arrow-left" aria-hidden="true"></i> Your grant calls</a>
+
+  <header class="grant-review__header">
+    <p class="grant-card__funder">Applications</p>
+    <h1 class="grant-apply__title">{{ grant.title }}</h1>
+    <p class="grant-review__meta">{{ grant.amount_label or 'Amount not set' }} · {{ grant.deadline_label }} · {{ applications | length }} application{{ '' if applications | length == 1 else 's' }}</p>
+  </header>
+
+  {% if not applications %}
+  <div class="grant-feed__empty">
+    <i class="fas fa-inbox" aria-hidden="true"></i>
+    <p>No applications yet. Organisations whose profile fits this call see it at the top of their Grants feed.</p>
+  </div>
+  {% endif %}
+
+  <div class="grant-review__list">
+    {% for item in applications %}
+    <article class="grant-review" id="application-{{ item.id }}">
+      <div class="grant-review__top">
+        <div>
+          <a class="grant-review__org" href="{{ url_for('main.cbo_profile', slug=item.cbo_slug) }}" translate="no">{{ item.cbo_name }}</a>
+          <h2 class="grant-review__project">{{ item.project_title }}</h2>
+          <p class="grant-review__meta">
+            {% if item.amount_label %}Asking {{ item.amount_label }} · {% endif %}Sent {{ item.submitted_label }}
+          </p>
+        </div>
+        <span class="grant-apply__status-pill grant-apply__status-pill--{{ item.status }}">{{ item.status_label }}</span>
+      </div>
+
+      <details class="grant-review__answers"{% if item.status == 'submitted' %} open{% endif %}>
+        <summary>Read the application</summary>
+        {% for qa in item.qa %}
+        <section>
+          <h3>{{ qa.label }}</h3>
+          <p>{{ qa.answer or '—' }}</p>
+        </section>
+        {% endfor %}
+        <section>
+          <h3>Contact</h3>
+          <p>{{ [item.contact_name, item.contact_phone, item.contact_email] | select | join(' · ') }}</p>
+        </section>
+        {% if item.has_attachment %}
+        <p><a href="{{ url_for('main.grant_application_attachment', application_id=item.id) }}"><i class="fas fa-paperclip" aria-hidden="true"></i> {{ item.attachment_filename }}</a></p>
+        {% endif %}
+      </details>
+
+      {% if item.status in ['submitted', 'under_review'] %}
+      <form method="POST" class="grant-review__decide">
+        <input type="hidden" name="application_id" value="{{ item.id }}">
+        <input type="text" name="funder_note" maxlength="1000" placeholder="Note to the organisation (optional)" value="{{ item.funder_note }}">
+        {% if item.status == 'submitted' %}
+        <button type="submit" name="decision" value="under_review" class="btn btn-outline">Mark under review</button>
+        {% endif %}
+        <button type="submit" name="decision" value="declined" class="btn btn-outline" onclick="return confirm('Decline this application?')">Decline</button>
+        <button type="submit" name="decision" value="awarded" class="btn btn-primary" onclick='return confirm({{ ("Award this grant to " ~ item.cbo_name ~ "?") | tojson }})'><i class="fas fa-award" aria-hidden="true"></i> Award</button>
+      </form>
+      {% elif item.funder_note %}
+      <p class="grant-review__meta">Your note: {{ item.funder_note }}</p>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

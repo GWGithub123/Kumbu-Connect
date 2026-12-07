@@ -154,6 +154,9 @@ def _ensure_runtime_schema() -> None:
             'media_json': "ALTER TABLE cbo_activities ADD COLUMN media_json TEXT DEFAULT '[]'",
             'operational_json': "ALTER TABLE cbo_activities ADD COLUMN operational_json TEXT DEFAULT '{}'",
         },
+        'grant_opportunities': {
+            'questions_json': "ALTER TABLE grant_opportunities ADD COLUMN questions_json TEXT DEFAULT '[]'",
+        },
     }
 
     with db.engine.begin() as connection:

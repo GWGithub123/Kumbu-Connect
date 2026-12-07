@@ -256,74 +256,7 @@
     }
   });
 
-  window.kumbuAttachOverview = function (mainMap, anchor) {
-    if (!mainMap || !anchor || !anchor.parentElement || !window.google || !google.maps) {
-      return;
-    }
-    var inset = document.createElement('div');
-    inset.className = 'map-overview';
-    inset.setAttribute('aria-hidden', 'true');
-    anchor.parentElement.appendChild(inset);
-    var overview = new google.maps.Map(inset, {
-      center: { lat: 0.23, lng: 37.9 },
-      zoom: 5,
-      mapTypeId: 'hybrid',
-      disableDefaultUI: true,
-      gestureHandling: 'none',
-      clickableIcons: false,
-      keyboardShortcuts: false,
-      draggable: false,
-      scrollwheel: false,
-      disableDoubleClickZoom: true,
-    });
-    var kenya = new google.maps.LatLngBounds(
-      { lat: -4.72, lng: 33.91 },
-      { lat: 5.06, lng: 41.91 }
-    );
-    var dot = new google.maps.Marker({
-      map: overview,
-      clickable: false,
-      icon: {
-        path: google.maps.SymbolPath.CIRCLE,
-        scale: 6,
-        fillColor: '#ff3b30',
-        fillOpacity: 1,
-        strokeColor: '#ffffff',
-        strokeWeight: 2,
-      },
-    });
-    var framed = false;
-    var frame = 0;
-
-    function frameKenya() {
-      google.maps.event.trigger(overview, 'resize');
-      overview.fitBounds(kenya, 2);
-      framed = true;
-    }
-
-    function sync() {
-      if (frame) {
-        return;
-      }
-      frame = window.requestAnimationFrame(function () {
-        frame = 0;
-        var zoom = mainMap.getZoom() || 6;
-        var center = mainMap.getCenter();
-        var open = zoom >= 10 && !!center;
-        inset.classList.toggle('is-open', open);
-        inset.setAttribute('aria-hidden', open ? 'false' : 'true');
-        if (!open || !center) {
-          return;
-        }
-        if (!framed) {
-          frameKenya();
-        }
-        dot.setPosition(center);
-      });
-    }
-
-    mainMap.addListener('bounds_changed', sync);
-  };
+  window.kumbuAttachOverview = function () {};
 
   var mapFlight = 0;
 

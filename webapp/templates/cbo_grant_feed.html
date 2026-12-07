@@ -1,0 +1,605 @@
+{% extends "base.html" %}
+{% from "_feed_post.html" import render_feed_post %}
+{% from "_ui_macros.html" import info_tip %}
+{% block title %}Grants — Kumbu Connect{% endblock %}
+
+{% macro render_grant(grant, index) %}
+<article class="grant-card grant-card--lean" data-funder-key="{{ grant.funder_key }}" data-grant-id="{{ grant.id }}">
+  <header class="grant-card__top">
+    <span class="grant-card__avatar" aria-hidden="true">{{ grant.funder_initials }}</span>
+    <div class="grant-card__identity">
+      <span class="grant-card__funder" translate="no">{{ grant.funder_name }}</span>
+      <h3 class="grant-card__title"><a href="{{ url_for('main.cbo_grant_application', grant_id=grant.id) }}">{{ grant.title }}</a></h3>
+    </div>
+    {% if grant.application %}
+    <span class="grant-apply__status-pill grant-apply__status-pill--{{ grant.application.status }}">{{ grant.application.status_label }}</span>
+    {% elif grant.fit_label %}
+    <span class="grant-card__fit grant-card__fit--{{ grant.fit_label|lower|replace(' ', '-') }}">{{ grant.fit_label }}</span>
+    {% endif %}
+  </header>
+  {% if grant.amount_label %}
+  <p class="grant-card__award"><span>Award</span>{{ grant.amount_label }}</p>
+  {% endif %}
+  <p class="grant-card__meta">
+    <span class="{{ 'grant-card__deadline--soon' if grant.closing_soon else '' }}">{{ grant.deadline_label }}</span>
+    · {{ grant.region_label }}
+  </p>
+  {% if grant.summary %}
+  <p class="grant-card__blurb">{{ grant.summary }}</p>
+  {% endif %}
+  {% if grant.interest_labels %}
+  <div class="grant-card__chips">
+    {% for label in grant.interest_labels[:3] %}<span class="grant-chip">{{ label }}</span>{% endfor %}
+  </div>
+  {% endif %}
+  {% set apply_url = url_for('main.cbo_grant_application', grant_id=grant.id) %}
+  {% set app_status = grant.application.status if grant.application else '' %}
+  <div class="grant-card__actions">
+    <a class="grant-card__apply{% if app_status and app_status != 'draft' %} grant-card__apply--done{% endif %}" href="{{ apply_url }}">
+      {% if not app_status %}<span>Apply</span>
+      {% elif app_status == 'draft' %}<span>Continue</span>
+      {% else %}<span>View application</span>{% endif %}
+    </a>
+    <button type="button" data-grant-more="{{ grant.id }}">Learn more</button>
+    <button type="button" data-network-focus="{{ grant.funder_key }}">See their network</button>
+  </div>
+</article>
+{% endmacro %}
+
+{% block content %}
+<div class="container container--browse peer-feed-page">
+  <div class="marketplace-header">
+    <h1 class="with-tip"><i class="fas fa-hand-holding-usd"></i> Funding opportunities {{ info_tip('The map shows peer organisations. Open the funding web to see grant calls, and who has funded whom.', align='start') }}</h1>
+  </div>
+  <section class="marketplace-map-card marketplace-map-card--split peer-feed-board grant-board">
+    <div class="marketplace-map-stage grant-map-stage{% if initial_stage == 'web' %} is-web{% endif %}" id="grantMapStage">
+      <div class="marketplace-map-toolbar">
+        <span class="marketplace-map-pill-wrap"><span class="marketplace-map-pill" id="grantMapCount">Map</span></span>
+        <div class="map-web-toggle" role="group" aria-label="Map view" data-active="{{ 'web' if initial_stage == 'web' else 'map' }}">
+          <span class="map-web-toggle__thumb" aria-hidden="true"></span>
+          <button type="button" data-stage-view="map" aria-pressed="{{ 'false' if initial_stage == 'web' else 'true' }}"><i class="fas fa-map-marker-alt" aria-hidden="true"></i> Map</button>
+          <button type="button" data-stage-view="web" aria-pressed="{{ 'true' if initial_stage == 'web' else 'false' }}"><i class="fas fa-diagram-project" aria-hidden="true"></i> Funding web</button>
+        </div>
+      </div>
+      <div id="grantFeedMap" class="marketplace-map-canvas marketplace-map-canvas--full"></div>
+      <div class="funding-web{% if initial_stage == 'web' %} is-open{% endif %}" id="grantFundingWeb"{% if initial_stage != 'web' %} hidden{% endif %}>
+        <div class="funding-web__backdrop" aria-hidden="true"></div>
+        <svg class="grant-network__canvas funding-web__canvas" id="grantNetworkCanvas" role="img" aria-label="Funding network of funders and the organisations they fund"></svg>
+        <div class="grant-network__tooltip" id="grantNetworkTooltip" hidden></div>
+        <div class="grant-network__legend funding-web__legend" aria-hidden="true">
+          <span><i class="grant-dot grant-dot--funder"></i> Funder</span>
+          <span><i class="grant-dot grant-dot--self"></i> You</span>
+          <span><i class="grant-dot grant-dot--peer"></i> Shares a funder with you</span>
+          <span><i class="grant-dot grant-dot--cbo"></i> Other organisation</span>
+        </div>
+        {% if not network.nodes or network.nodes|length < 2 %}
+        <p class="grant-network__empty">The funding web fills in as funders post grants and record who they have funded.</p>
+        {% endif %}
+      </div>
+    </div>
+
+    <section class="interest-reel interest-reel--dock" id="peerSide" aria-label="Peer feed" {% if initial_stage == 'web' %}hidden{% endif %}>
+      <div class="interest-reel__header">
+        <h2 class="with-tip">Peer feed {{ info_tip('Updates from other community organisations. This is what the map shows. Open the funding web to see grant calls instead.') }}</h2>
+      </div>
+      <form class="peer-feed-search" method="get" action="{{ url_for('main.cbo_peer_feed') }}">
+        <input type="search" name="q" value="{{ peer_q or '' }}" placeholder="Search a name, a region, or the kind of work…" aria-label="Search organisations">
+        <button type="submit" class="btn btn-primary">Search</button>
+        {% if peer_q %}
+        <a class="btn btn-outline" href="{{ url_for('main.cbo_peer_feed') }}">Clear</a>
+        {% endif %}
+      </form>
+      <div class="interest-reel__track" id="peerFeedTrack">
+        {% if peer_search is not none %}
+          <p class="peer-feed-search__note">
+            {% if peer_search.organisations %}
+              {{ peer_search.organisations | length }} organisation{{ 's' if peer_search.organisations | length != 1 else '' }} for “{{ peer_q }}”.
+            {% else %}
+              No organisations matched “{{ peer_q }}”.
+            {% endif %}
+          </p>
+          {% if peer_search.organisations %}
+          <div class="peer-org-list">
+            {% for item in peer_search.organisations %}
+            <a class="peer-org" href="{{ item.profile_url }}">
+              <strong>{{ item.name }}</strong>
+              {% if item.location %}<span>{{ item.location }}</span>{% endif %}
+              {% if item.focus %}<span>{{ item.focus }}</span>{% endif %}
+              {% if item.reason %}<em>{{ item.reason }}</em>{% endif %}
+            </a>
+            {% endfor %}
+          </div>
+          {% endif %}
+          {% if peer_search.posts %}
+          <h3 class="peer-feed-lane__title">Updates from these organisations</h3>
+          {% for item in peer_search.posts %}
+          {{ render_feed_post(item, 'peer-search-' ~ loop.index) }}
+          {% endfor %}
+          {% elif peer_search.organisations %}
+          <p class="interest-reel__empty">These organisations are on the map. They do not have a public update yet.</p>
+          {% endif %}
+        {% else %}
+          {% for title, items, empty_text, prefix in [
+            ('Popular with other organisations', peer_feed.popular, 'Responses from other organisations will collect here.', 'popular'),
+            ('In your region', peer_feed.regional, 'No recent updates yet from organisations in your region.', 'region'),
+            ('Similar work elsewhere', peer_feed.similar, 'No recent updates yet from organisations doing similar work in other regions.', 'similar'),
+          ] %}
+          <section class="peer-feed-lane">
+            <h3 class="peer-feed-lane__title">{{ title }}</h3>
+            {% if items %}
+            <div class="peer-feed-lane__list">
+              {% for item in items %}{{ render_feed_post(item, prefix ~ '-' ~ loop.index) }}{% endfor %}
+            </div>
+            {% else %}
+            <p class="interest-reel__empty">{{ empty_text }}</p>
+            {% endif %}
+          </section>
+          {% endfor %}
+        {% endif %}
+      </div>
+    </section>
+
+    <section class="interest-reel interest-reel--dock" id="grantSide" aria-label="Grant opportunities" {% if initial_stage != 'web' %}hidden{% endif %}>
+      <div class="interest-reel__header">
+        <h2 class="with-tip">Grant opportunities {{ info_tip('Open grant calls from funders, ranked by how well they fit the work and places on your profile. Calls limited to other regions are left out.') }}</h2>
+      </div>
+      <form class="peer-feed-search" method="get" action="{{ url_for('main.cbo_grant_feed') }}">
+        <input type="search" name="q" value="{{ q or '' }}" placeholder="Search a funder, a topic, or a region…" aria-label="Search grants">
+        <button type="submit" class="btn btn-primary">Search</button>
+        {% if q %}
+        <a class="btn btn-outline" href="{{ url_for('main.cbo_grant_feed') }}">Clear</a>
+        {% endif %}
+      </form>
+      <div class="grant-filter" id="grantFilter" hidden>
+        <span id="grantFilterLabel"></span>
+        <button type="button" class="btn btn-sm btn-outline" id="grantFilterClear">Show all grants</button>
+      </div>
+
+      <div class="interest-reel__track" id="grantTrack">
+        {% if grant_search is not none %}
+          <p class="peer-feed-search__note">
+            {% if grant_search %}{{ grant_search|length }} open grant{{ 's' if grant_search|length != 1 else '' }} for “{{ q }}”.{% else %}No open grants matched “{{ q }}”.{% endif %}
+          </p>
+          <div class="peer-feed-lane__list">
+            {% for grant in grant_search %}{{ render_grant(grant, 'search-' ~ loop.index) }}{% endfor %}
+          </div>
+        {% else %}
+          {% if grant_feed.cbo_tag_labels %}
+          <p class="peer-feed-search__note grant-feed__note" title="{{ grant_feed.cbo_tag_labels|join(', ') }}">Ranked for the {{ grant_feed.cbo_tag_labels|length }} areas on your profile · <a href="{{ url_for('main.cbo_dashboard') }}">Edit</a></p>
+          {% endif %}
+          <section class="peer-feed-lane">
+            <h3 class="peer-feed-lane__title">Fits your profile</h3>
+            {% if grant_feed.matched %}
+            <div class="peer-feed-lane__list">
+              {% for grant in grant_feed.matched %}{{ render_grant(grant, 'match-' ~ loop.index) }}{% endfor %}
+            </div>
+            {% else %}
+            <p class="interest-reel__empty">No open grants match your profile right now. New calls appear here as funders post them.</p>
+            {% endif %}
+          </section>
+          {% if grant_feed.other %}
+          <section class="peer-feed-lane">
+            <h3 class="peer-feed-lane__title">Other open calls you can apply to</h3>
+            <div class="peer-feed-lane__list">
+              {% for grant in grant_feed.other %}{{ render_grant(grant, 'other-' ~ loop.index) }}{% endfor %}
+            </div>
+          </section>
+          {% endif %}
+        {% endif %}
+        <p class="interest-reel__empty grant-filter__empty" id="grantFilterEmpty" hidden></p>
+      </div>
+    </section>
+  </section>
+</div>
+<script id="grant-network-data" type="application/json">{{ {'nodes': network.nodes, 'links': network.links, 'matchedFunders': grant_feed.matched | map(attribute='funder_key') | unique | list, 'apiKey': google_maps_api_key} | tojson }}</script>
+<script id="grant-detail-data" type="application/json">{{ (grant_search if grant_search is not none else (grant_feed.matched + grant_feed.other)) | tojson }}</script>
+<dialog class="grant-more" id="grantMore" tabindex="-1">
+  <article class="grant-more__card" id="grantMoreCard"></article>
+</dialog>
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+<script src="{{ url_for('static', filename='js/funding_network.js') }}?v=20261206j"></script>
+<script>
+(function () {
+  const dataNode = document.getElementById('grant-network-data');
+  const data = dataNode ? JSON.parse(dataNode.textContent || '{}') : {};
+  const stage = document.getElementById('grantMapStage');
+  const panel = document.getElementById('grantFundingWeb');
+  const track = document.getElementById('grantTrack');
+  const filterBar = document.getElementById('grantFilter');
+  const filterLabel = document.getElementById('grantFilterLabel');
+  const filterEmpty = document.getElementById('grantFilterEmpty');
+  const nodeById = new Map((data.nodes || []).map(node => [node.id, node]));
+  const pins = (data.nodes || []).filter(node => node.lat != null && node.lng != null);
+  const count = document.getElementById('grantMapCount');
+  if (count) count.textContent = `${pins.length} on the map`;
+  let network = null;
+  let map = null;
+  let overlay = null;
+  let stageView = {{ ('web' if initial_stage == 'web' else 'map') | tojson }};
+  let stageViewBusy = false;
+  const home = { center: { lat: 0.23, lng: 37.9 }, bounds: { south: -4.72, west: 33.91, north: 5.06, east: 41.91 } };
+
+  function waitFor(ms) {
+    return new Promise(resolve => window.setTimeout(resolve, ms));
+  }
+
+  function nextFrame() {
+    return new Promise(resolve => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+  }
+
+  function ensureNetwork() {
+    if (network || !panel || !window.KumbuFundingNetwork) return network;
+    network = window.KumbuFundingNetwork.mount({
+      container: panel,
+      svg: document.getElementById('grantNetworkCanvas'),
+      tooltip: document.getElementById('grantNetworkTooltip'),
+      data,
+      padTop: 48,
+      padBottom: 64,
+      padSide: 12,
+      maxScale: 2.6,
+      loosen: 1.62,
+      labelOrgsAtRest: true,
+      funderClickHint: 'click to see their grants',
+      onBackgroundClick: () => {
+        if (network && network.pinned) filterByFunder('');
+      },
+      onFunderClick: (node, isPinned) => filterByFunder(isPinned ? '' : node.id),
+      onCboClick: node => {
+        if (node.profile_url) openProfile(node.profile_url, node.name);
+      },
+    });
+    if (network && panel) {
+      let resizeTimer = 0;
+      new ResizeObserver(() => {
+        window.clearTimeout(resizeTimer);
+        resizeTimer = window.setTimeout(() => {
+          if (stageView === 'web' && network && !network.animating) network.render();
+        }, 160);
+      }).observe(panel);
+    }
+    return network;
+  }
+
+  function projectionOverlay() {
+    if (!map || !window.google || !google.maps || !google.maps.OverlayView) return null;
+    if (overlay && overlay.getMap() === map) return overlay;
+    const next = new google.maps.OverlayView();
+    next.onAdd = () => {};
+    next.draw = () => {};
+    next.onRemove = () => {};
+    next.setMap(map);
+    overlay = next;
+    return overlay;
+  }
+
+  function projector() {
+    const current = projectionOverlay();
+    const projection = current && current.getProjection();
+    const mapElement = document.getElementById('grantFeedMap');
+    if (!projection || !mapElement) return null;
+    const offsetX = mapElement.offsetLeft;
+    const offsetY = mapElement.offsetTop;
+    return node => {
+      if (node.lat == null || node.lng == null) return null;
+      const point = projection.fromLatLngToContainerPixel(new google.maps.LatLng(Number(node.lat), Number(node.lng)));
+      return point ? { x: point.x + offsetX, y: point.y + offsetY - 24 } : null;
+    };
+  }
+
+  async function readyProjector() {
+    if (!projectionOverlay()) return null;
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const project = projector();
+      if (project) return project;
+      await waitFor(30);
+    }
+    return null;
+  }
+
+  function showSide(view) {
+    const grants = document.getElementById('grantSide');
+    const peers = document.getElementById('peerSide');
+    if (grants) grants.hidden = view !== 'web';
+    if (peers) peers.hidden = view !== 'map';
+  }
+
+  function setStageToggle(view) {
+    const toggle = stage && stage.querySelector('.map-web-toggle');
+    if (!toggle) return;
+    toggle.dataset.active = view;
+    toggle.querySelectorAll('[data-stage-view]').forEach(button => {
+      button.setAttribute('aria-pressed', button.dataset.stageView === view ? 'true' : 'false');
+    });
+  }
+
+  async function setStageView(view, button) {
+    if (!panel || !stage || view === stageView || stageViewBusy) return;
+    stageViewBusy = true;
+    stageView = view;
+    setStageToggle(view);
+    showSide(view);
+    const origin = button ? button.getBoundingClientRect() : null;
+    const stageRect = stage.getBoundingClientRect();
+    if (origin) {
+      panel.style.setProperty('--web-ox', `${origin.left + origin.width / 2 - stageRect.left}px`);
+      panel.style.setProperty('--web-oy', `${origin.top + origin.height / 2 - stageRect.top}px`);
+    }
+    try {
+      if (view === 'web') {
+        const project = await readyProjector();
+        panel.hidden = false;
+        const web = ensureNetwork();
+        await nextFrame();
+        stage.classList.add('is-web');
+        panel.classList.add('is-open');
+        if (web) await web.animateIn(project);
+      } else {
+        filterByFunder('');
+        const web = network;
+        const flight = web ? web.animateOut(projector()) : Promise.resolve();
+        await waitFor(web ? 480 : 0);
+        panel.classList.remove('is-open');
+        stage.classList.remove('is-web');
+        await Promise.all([flight, waitFor(750)]);
+        panel.hidden = true;
+        if (map && window.google && google.maps) google.maps.event.trigger(map, 'resize');
+      }
+    } finally {
+      stageViewBusy = false;
+    }
+  }
+
+  function openProfile(url, name) {
+    const link = document.createElement('a');
+    link.href = url;
+    link.dataset.feedProfile = url;
+    link.hidden = true;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    const title = document.getElementById('feedProfileTitle');
+    if (title) {
+      title.textContent = name || 'Organisation profile';
+    }
+  }
+
+  function filterByFunder(key) {
+    if (network) network.setPinned(key);
+    const cards = track ? track.querySelectorAll('.grant-card') : [];
+    let shown = 0;
+    cards.forEach(card => {
+      const match = !key || card.dataset.funderKey === key;
+      card.hidden = !match;
+      if (match) shown += 1;
+    });
+    const node = nodeById.get(key);
+    filterBar.hidden = !key;
+    filterLabel.textContent = node ? `Grants from ${node.name}` : '';
+    filterEmpty.hidden = !key || shown > 0;
+    filterEmpty.textContent = node ? `${node.name} has no open grants for you right now. Their links show who they have funded before.` : '';
+    track.querySelectorAll('.peer-feed-lane').forEach(lane => {
+      lane.hidden = Boolean(key) && !lane.querySelector('.grant-card:not([hidden])');
+    });
+    if (key) {
+      track.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  document.getElementById('grantFilterClear')?.addEventListener('click', () => filterByFunder(''));
+  showSide(stageView);
+  if (stageView === 'web') {
+    window.requestAnimationFrame(() => {
+      const web = ensureNetwork();
+      if (web) web.render();
+    });
+  }
+
+  document.addEventListener('click', event => {
+    const button = event.target.closest('[data-stage-view]');
+    if (button && stage && stage.contains(button)) setStageView(button.dataset.stageView, button);
+  });
+
+  if (track) {
+    track.addEventListener('click', async event => {
+      const focus = event.target.closest('[data-network-focus]');
+      if (!focus) return;
+      if (stageView !== 'web') {
+        const toggle = stage.querySelector('[data-stage-view="web"]');
+        await setStageView('web', toggle);
+      }
+      if (network) network.focusNode(focus.dataset.networkFocus);
+    });
+    track.addEventListener('mouseover', event => {
+      const card = event.target.closest('.grant-card');
+      if (card && network && stageView === 'web') network.highlight(card.dataset.funderKey);
+    });
+    track.addEventListener('mouseleave', () => {
+      if (network && stageView === 'web') network.highlight(network.pinned);
+    });
+  }
+
+  const peerTrack = document.getElementById('peerFeedTrack');
+  if (peerTrack) {
+    let peerScrollTimer = 0;
+    peerTrack.addEventListener('scroll', () => {
+      window.clearTimeout(peerScrollTimer);
+      peerScrollTimer = window.setTimeout(() => {
+        if (stageView !== 'map') return;
+        const rect = peerTrack.getBoundingClientRect();
+        const anchor = rect.top + Math.min(96, rect.height * 0.28);
+        let best = null;
+        let bestDistance = Infinity;
+        peerTrack.querySelectorAll('.interest-post[data-cbo-slug]').forEach(post => {
+          const box = post.getBoundingClientRect();
+          if (box.bottom < rect.top + 8 || box.top > rect.bottom - 8) return;
+          const distance = Math.abs(box.top - anchor);
+          if (distance < bestDistance) {
+            best = post;
+            bestDistance = distance;
+          }
+        });
+        focusPeerPost(best);
+      }, 220);
+    }, { passive: true });
+    peerTrack.addEventListener('click', event => {
+      if (event.target.closest('a, button, input, textarea, label, select')) return;
+      const post = event.target.closest('.interest-post[data-cbo-slug]');
+      if (post) focusPeerPost(post);
+    });
+  }
+
+  function frameMap() {
+    if (!map) return;
+    google.maps.event.trigger(map, 'resize');
+    const kenya = new google.maps.LatLngBounds(
+      { lat: home.bounds.south, lng: home.bounds.west },
+      { lat: home.bounds.north, lng: home.bounds.east }
+    );
+    const positions = pins
+      .map(pin => new google.maps.LatLng(Number(pin.lat), Number(pin.lng)))
+      .filter(position => kenya.contains(position));
+    if (positions.length < 2) {
+      map.fitBounds(kenya, 12);
+      return;
+    }
+    const pinBounds = new google.maps.LatLngBounds();
+    positions.forEach(position => pinBounds.extend(position));
+    const span = pinBounds.toSpan();
+    const center = pinBounds.getCenter();
+    const halfLat = Math.max(span.lat() / 2 + 0.6, 1.6);
+    const halfLng = Math.max(span.lng() / 2 + 0.6, 1.6);
+    map.fitBounds(new google.maps.LatLngBounds(
+      { lat: center.lat() - halfLat, lng: center.lng() - halfLng },
+      { lat: center.lat() + halfLat, lng: center.lng() + halfLng }
+    ), { top: 48, right: 16, bottom: 16, left: 16 });
+  }
+
+  const markersBySlug = new Map();
+
+  function placeMarkers() {
+    pins.forEach(pin => {
+      const lat = Number(pin.lat);
+      const lng = Number(pin.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+      const marker = new google.maps.Marker({ map, position: { lat, lng }, title: pin.name || '' });
+      if (pin.slug) markersBySlug.set(pin.slug, marker);
+      marker.addListener('click', () => {
+        map.panTo({ lat, lng });
+        const post = pin.slug
+          ? document.querySelector(`#peerFeedTrack .interest-post[data-cbo-slug="${CSS.escape(pin.slug)}"]`)
+          : null;
+        if (post) post.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        else if (pin.profile_url) openProfile(pin.profile_url, pin.name);
+      });
+    });
+  }
+
+  function focusPeerPost(post) {
+    if (!map || !post || stageView !== 'map') return;
+    const marker = markersBySlug.get(post.dataset.cboSlug || '');
+    if (!marker) return;
+    const position = marker.getPosition();
+    if (position) map.panTo(position);
+  }
+
+  async function mountMap() {
+    const canvas = document.getElementById('grantFeedMap');
+    if (!canvas || !data.apiKey) return;
+    const { Map } = await google.maps.importLibrary('maps');
+    map = new Map(canvas, {
+      center: home.center,
+      zoom: 6,
+      mapTypeId: 'hybrid',
+      isFractionalZoomEnabled: true,
+      disableDefaultUI: true,
+      gestureHandling: 'greedy',
+      clickableIcons: false,
+    });
+    placeMarkers();
+    google.maps.event.addListenerOnce(map, 'idle', () => {
+      projectionOverlay();
+      frameMap();
+    });
+  }
+
+  function loadMap() {
+    if (!data.apiKey || !document.getElementById('grantFeedMap')) return;
+    if (window.google && window.google.maps && window.google.maps.importLibrary) {
+      mountMap();
+      return;
+    }
+    window.__kumbuGrantMapsReady = () => {
+      delete window.__kumbuGrantMapsReady;
+      mountMap();
+    };
+    const script = document.createElement('script');
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(data.apiKey)}&callback=__kumbuGrantMapsReady&loading=async&v=beta`;
+    script.async = true;
+    script.defer = true;
+    document.head.appendChild(script);
+  }
+
+  const detailNode = document.getElementById('grant-detail-data');
+  const grantDetails = new Map((detailNode ? JSON.parse(detailNode.textContent || '[]') : []).map(grant => [String(grant.id), grant]));
+  const grantMore = document.getElementById('grantMore');
+  const grantMoreCard = document.getElementById('grantMoreCard');
+
+  function escapeMore(value) {
+    return String(value || '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+  }
+
+  function openGrantMore(grant) {
+    if (!grantMore || !grantMoreCard || !grant) return;
+    const asks = (grant.question_labels || []).map(label => `<li>${escapeMore(label)}</li>`).join('');
+    const chips = (grant.interest_labels || []).map(label => `<span class="grant-chip">${escapeMore(label)}</span>`).join('');
+    grantMoreCard.innerHTML = `
+      <header class="grant-more__bar">
+        <span>About this grant</span>
+        <button type="button" class="grant-more__close" data-grant-more-close>Close</button>
+      </header>
+      <div class="grant-card__top">
+        <span class="grant-card__avatar" aria-hidden="true">${escapeMore(grant.funder_initials)}</span>
+        <div class="grant-card__identity">
+          <span class="grant-card__funder">${escapeMore(grant.funder_name)}</span>
+          <h2 class="grant-apply__title">${escapeMore(grant.title)}</h2>
+        </div>
+      </div>
+      <dl class="grant-apply__facts">
+        ${grant.amount_label ? `<div><dt>Award size</dt><dd>${escapeMore(grant.amount_label)}</dd></div>` : ''}
+        <div><dt>Deadline</dt><dd>${escapeMore(grant.deadline_label)}</dd></div>
+        <div><dt>Where</dt><dd>${escapeMore(grant.region_label)}</dd></div>
+        ${grant.posted_label ? `<div><dt>Posted</dt><dd>${escapeMore(grant.posted_label)}</dd></div>` : ''}
+      </dl>
+      <p class="grant-apply__summary">${escapeMore(grant.summary)}</p>
+      ${grant.eligibility ? `<h3 class="grant-apply__subhead">Who can apply</h3><p class="grant-apply__summary">${escapeMore(grant.eligibility)}</p>` : ''}
+      ${asks ? `<h3 class="grant-apply__subhead">What you'll be asked</h3><ul class="grant-apply__asks">${asks}</ul>` : ''}
+      ${chips ? `<div class="grant-card__chips">${chips}</div>` : ''}
+      <div class="grant-more__actions">
+        <a class="grant-card__apply" href="/cbo-grants/${encodeURIComponent(grant.id)}/apply">Apply</a>
+        ${grant.application_url ? `<a class="grant-apply__external" href="${escapeMore(grant.application_url)}" target="_blank" rel="noopener">Funder's own page</a>` : ''}
+      </div>`;
+    if (typeof grantMore.showModal === 'function') grantMore.showModal();
+    else grantMore.setAttribute('open', '');
+    grantMore.focus();
+  }
+
+  document.addEventListener('click', event => {
+    const more = event.target.closest('[data-grant-more]');
+    if (more) {
+      openGrantMore(grantDetails.get(more.dataset.grantMore));
+      return;
+    }
+    if (event.target.closest('[data-grant-more-close]')) grantMore?.close();
+  });
+  grantMore?.addEventListener('click', event => {
+    if (event.target === grantMore) grantMore.close();
+  });
+
+  window.requestAnimationFrame(() => window.requestAnimationFrame(loadMap));
+})();
+</script>
+{% endblock %}
