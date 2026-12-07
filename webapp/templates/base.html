@@ -61,10 +61,12 @@
           <a href="{{ url_for('i18n.settings') }}" class="nav-settings-link{% if request.endpoint == 'i18n.settings' %} is-current{% endif %}" aria-label="Settings" title="Settings"><i class="fas fa-gear" aria-hidden="true"></i></a>
           <a href="{{ url_for('auth.logout') }}" class="btn btn-sm btn-outline">Logout</a>
         {% else %}
+          {% block nav_guest %}
           {{ language_switch() }}
           <a href="{{ url_for('auth.login') }}">Login</a>
           <a href="{{ url_for('auth.claim_account') }}" class="btn btn-sm btn-outline">Claim CBO Account</a>
           <a href="{{ url_for('auth.developer_login') }}" class="btn btn-sm btn-primary">Developer Login</a>
+          {% endblock %}
         {% endif %}
       </div>
     </div>

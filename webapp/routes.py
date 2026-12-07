@@ -215,7 +215,7 @@ def index():
             return redirect(url_for('main.marketplace'))
         if _user_has_cbo_role(current_user):
             return redirect(url_for('main.cbo_dashboard'))
-    return redirect(url_for('auth.login'))
+    return render_template('landing.html')
 
 
 # ── Funder marketplace ───────────────────────────────────────────

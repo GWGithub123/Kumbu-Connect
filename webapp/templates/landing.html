@@ -1,0 +1,176 @@
+{% extends "base.html" %}
+{% block title %}Kumbu Connect — For community organisations and funders{% endblock %}
+{% block body_class %}page-landing{% endblock %}
+
+{% block nav_guest %}
+  {{ language_switch() }}
+  <a href="#organisations">Organisations</a>
+  <a href="#funders">Funders</a>
+  <a href="{{ url_for('auth.login') }}">Login</a>
+  <a href="{{ url_for('auth.claim_account') }}" class="btn btn-sm btn-outline">Claim account</a>
+  <a href="#get-started" class="btn btn-sm btn-primary">Get started</a>
+{% endblock %}
+
+{% block content %}
+<section class="landing-hero">
+  <div class="landing-wrap landing-hero__grid">
+    <div class="landing-hero__copy">
+      <p class="landing-hero__eyebrow">Community organisations and funders</p>
+      <h1>One workspace for a community organisation. One profile a funder can read.</h1>
+      <p class="landing-hero__lede">Kumbu Connect helps Kenyan community-based organisations keep programs, money, and community feedback together. Funders use that same record to find an organisation, compare the work, and start a conversation.</p>
+      <div class="landing-hero__actions">
+        <a class="btn btn-primary btn-lg" href="#organisations">I work at an organisation</a>
+        <a class="btn btn-lg btn-outline" href="#funders">I fund organisations</a>
+      </div>
+      <p class="landing-hero__note">Already have an account? <a href="{{ url_for('auth.login') }}">Log in</a></p>
+    </div>
+
+    <aside class="landing-sample" aria-labelledby="landing-sample-title">
+      <p class="landing-sample__label" id="landing-sample-title">Sample profile</p>
+      <div class="landing-sample__card">
+        <div class="landing-sample__head">
+          <div>
+            <h2 translate="no">Busia Community Tool Hub</h2>
+            <p><i class="fas fa-location-dot" aria-hidden="true"></i> <span translate="no">Busia County</span></p>
+          </div>
+          <span class="data-badge data-badge--gold data-badge--sm">Gold data</span>
+        </div>
+        <p class="landing-sample__tagline">Members rent shared tools, and the cashbook, rental days, and community notes live in one place.</p>
+        <div class="landing-sample__tags">
+          <span class="classification-tag classification-tag--livelihood">Livelihood</span>
+          <span class="classification-tag classification-tag--tools">Tools</span>
+        </div>
+        <div class="landing-sample__score">
+          <span>Social impact</span>
+          <span class="landing-sample__bar" aria-hidden="true"><span style="width: 78%"></span></span>
+          <strong>78</strong>
+        </div>
+        <ul class="landing-sample__facts">
+          <li><span>Programs</span><strong>Tool rental, welding bench</strong></li>
+          <li><span>This year</span><strong>KSh 186,000 recorded</strong></li>
+          <li><span>Funding need</span><strong>A lockable store and a second tool set</strong></li>
+        </ul>
+      </div>
+      <p class="landing-sample__caption">An example of the card a funder opens from the marketplace. Figures here are illustrative.</p>
+    </aside>
+  </div>
+</section>
+
+<section class="landing-section" id="how-it-works">
+  <div class="landing-wrap">
+    <div class="landing-section__intro">
+      <p class="landing-kicker">How Kumbu Connect works</p>
+      <h2>Records stay useful to the organisation, and readable to a funder.</h2>
+    </div>
+    <ol class="landing-steps">
+      <li>
+        <span class="landing-steps__num">1</span>
+        <h3>Start from the records you already keep</h3>
+        <p>Paper ledgers, field forms, spreadsheets, photos, and SMS can all come in. Rural pages keep working after they load, and queued entries sync when the connection returns.</p>
+      </li>
+      <li>
+        <span class="landing-steps__num">2</span>
+        <h3>Turn them into one organisation profile</h3>
+        <p>Programs, people, impact, finances, milestones, community feedback, and funding needs sit on the same profile. Uncertain scans and totals that do not add up stay marked for the organisation to review.</p>
+      </li>
+      <li>
+        <span class="landing-steps__num">3</span>
+        <h3>Find the work and talk</h3>
+        <p>Funders explore a map, search in everyday language, save organisations, and send a message. Organisations answer from their inbox and respond to grant calls in the same account.</p>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<section class="landing-section landing-section--muted" id="get-started">
+  <div class="landing-wrap">
+    <div class="landing-section__intro">
+      <p class="landing-kicker">Get started</p>
+      <h2>Choose the side you are joining.</h2>
+    </div>
+    <div class="landing-audiences">
+      <article class="landing-audience landing-audience--org landing-anchor" id="organisations">
+        <div class="landing-audience__icon" aria-hidden="true"><i class="fas fa-people-group"></i></div>
+        <p class="landing-audience__role">For community organisations</p>
+        <h3>A day-to-day record that funders can open.</h3>
+        <p>Your profile is the workspace. Add programs and funding needs, keep the books, and confirm anything read from a document before it stands as your record.</p>
+        <ul class="landing-feature-list">
+          <li><i class="fas fa-id-card" aria-hidden="true"></i><span>Programs, results, finances, milestones, and the funding you are seeking</span></li>
+          <li><i class="fas fa-file-image" aria-hidden="true"></i><span>Paper and photos turned into rows, with the original kept beside anything that needs a check</span></li>
+          <li><i class="fas fa-tower-broadcast" aria-hidden="true"></i><span>Intake and bookkeeping that keep a draft when the network drops</span></li>
+          <li><i class="fas fa-comment-dots" aria-hidden="true"></i><span>Community feedback by SMS, stored with the rest of the organisation</span></li>
+          <li><i class="fas fa-inbox" aria-hidden="true"></i><span>An inbox for funder messages, plus grant calls you can answer</span></li>
+        </ul>
+        <div class="landing-join">
+          <h4>How to join</h4>
+          <ol>
+            <li>If Kumbu already built your organisation from an intake form, claim it with that same email.</li>
+            <li>If you are new, create an account and enter your organisation’s name.</li>
+            <li>Open My Profile, add the work you want funders to see, and confirm extracted records.</li>
+          </ol>
+        </div>
+        <div class="landing-audience__actions">
+          <a class="btn btn-primary" href="{{ url_for('auth.claim_account') }}">Claim an existing account</a>
+          <a class="btn btn-outline" href="{{ url_for('auth.register', role='cbo') }}">Create an organisation account</a>
+        </div>
+      </article>
+
+      <article class="landing-audience landing-audience--funder landing-anchor" id="funders">
+        <div class="landing-audience__icon" aria-hidden="true"><i class="fas fa-briefcase"></i></div>
+        <p class="landing-audience__role">For funders</p>
+        <h3>Search the work, then read the record behind it.</h3>
+        <p>The marketplace places organisations on a map and lets you describe the kind of work you want to fund in plain language. Each profile gathers the evidence in one place.</p>
+        <ul class="landing-feature-list">
+          <li><i class="fas fa-map-location-dot" aria-hidden="true"></i><span>A map of where organisations work, so you can start from the place</span></li>
+          <li><i class="fas fa-magnifying-glass" aria-hidden="true"></i><span>Search such as “girls’ education in Kisumu”, matched even when the wording differs</span></li>
+          <li><i class="fas fa-scale-balanced" aria-hidden="true"></i><span>Shared fields for programs, communities, impact, finances, and current funding needs</span></li>
+          <li><i class="fas fa-bookmark" aria-hidden="true"></i><span>Save organisations, set your funding interests, and message the ones you want to know</span></li>
+          <li><i class="fas fa-file-signature" aria-hidden="true"></i><span>Post a grant call and review the applications that come back</span></li>
+        </ul>
+        <div class="landing-join">
+          <h4>How to join</h4>
+          <ol>
+            <li>Create a funder account with your name and email.</li>
+            <li>Add the themes you fund so closer organisations can surface on the marketplace.</li>
+            <li>Search, save, and write to organisations from their profile.</li>
+          </ol>
+        </div>
+        <div class="landing-audience__actions">
+          <a class="btn btn-primary" href="{{ url_for('auth.register', role='funder') }}">Create a funder account</a>
+          <a class="btn btn-outline" href="{{ url_for('auth.login', role='funder') }}">Log in as a funder</a>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="landing-section">
+  <div class="landing-wrap">
+    <div class="landing-section__intro">
+      <p class="landing-kicker">The shared profile</p>
+      <h2>Both sides look at the same facts.</h2>
+      <p class="landing-section__lede">Organisations differ in how they keep records. The profile gives funders a common set of sections, and leaves room for the way each organisation measures its work.</p>
+    </div>
+    <ul class="landing-profile-grid">
+      <li><i class="fas fa-seedling" aria-hidden="true"></i><strong>Programs</strong><span>What the organisation runs, and who it is for</span></li>
+      <li><i class="fas fa-chart-line" aria-hidden="true"></i><strong>Impact</strong><span>Results the organisation reports, with a social impact snapshot</span></li>
+      <li><i class="fas fa-coins" aria-hidden="true"></i><strong>Finances</strong><span>Income, expenses, and history drawn from the books</span></li>
+      <li><i class="fas fa-road" aria-hidden="true"></i><strong>Milestones</strong><span>How the organisation started and what changed</span></li>
+      <li><i class="fas fa-comments" aria-hidden="true"></i><strong>Community feedback</strong><span>Notes from the people the organisation serves</span></li>
+      <li><i class="fas fa-hand-holding-heart" aria-hidden="true"></i><strong>Funding needs</strong><span>What support would be used for right now</span></li>
+    </ul>
+    <p class="landing-assurance">A data-quality mark shows how much checked evidence sits behind a profile. Gold means the record is the most complete. The organisation still confirms the facts.</p>
+  </div>
+</section>
+
+<section class="landing-close">
+  <div class="landing-wrap landing-close__inner">
+    <p>Built through Penn State’s Humanitarian Engineering and Social Entrepreneurship program, with community organisations in Kenya.</p>
+    <p class="landing-close__links">
+      <a href="{{ url_for('auth.login') }}">Log in</a>
+      <a href="{{ url_for('auth.claim_account') }}">Claim a CBO account</a>
+      <a href="{{ url_for('auth.developer_login') }}">Team login</a>
+    </p>
+  </div>
+</section>
+{% endblock %}
