@@ -667,7 +667,9 @@ bookkeeping-table__col--text
 
         {% if intake_form_responder_url %}
         <div class="google-form-note">
-          Add two File upload questions in the Google Form editor with these exact titles so uploads are classified correctly: <strong>{{ google_form_upload_titles.general_image }}</strong> and <strong>{{ google_form_upload_titles.bookkeeping_document }}</strong>. The Google Forms API cannot create file-upload questions directly, so Kumbu Connect syncs them once they exist on the form.
+          Add File upload questions in the Google Form editor with these exact titles so uploads are classified correctly:
+          {% for title in google_form_upload_titles.values() %}<strong>{{ title }}</strong>{% if not loop.last %}, {% endif %}{% endfor %}.
+          The Google Forms API cannot create file-upload questions directly, so Kumbu Connect syncs them once they exist on the form. New written questions are added to an existing form the next time responses are synced.
         </div>
         {% elif google_forms_enabled %}
         <div class="google-form-note">

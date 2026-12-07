@@ -186,6 +186,39 @@
       transition: width 200ms ease;
     }
 
+    .in-kicker {
+      color: var(--kf-accent-ink);
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    .in-more {
+      border: 1px solid var(--kf-line);
+      border-radius: 14px;
+      background: var(--kf-surface-2);
+    }
+
+    .in-more summary {
+      display: grid;
+      gap: 2px;
+      padding: 12px 14px;
+      cursor: pointer;
+      font-size: 0.9rem;
+      font-weight: 600;
+    }
+
+    .in-more summary small {
+      color: var(--kf-muted);
+      font-size: 0.78rem;
+      font-weight: 500;
+    }
+
+    .in-more__body {
+      padding: 0 14px 14px;
+    }
+
     .in-aside {
       position: sticky;
       top: 72px;
@@ -207,50 +240,36 @@
 <body class="intake-offline-page kf-app">
   {{ field_appbar('Organisation sign-up') }}
 
-  {% set section_order = [
-    ('about', 'About you', 'Who is filling in this form for the organisation.'),
-    ('organisation', 'Your organisation', 'The basics funders see first.'),
-    ('finances', 'Money and banking', 'Approximate numbers are fine. Use Kenyan shillings.'),
-    ('impact', 'Impact and references', 'Tell funders what your work has changed.'),
-    ('signoff', 'Sign off', 'Confirm the answers are true.'),
-    ('other', 'More details', ''),
-  ] %}
-  {% set section_for = {
-    'full_name': 'about', 'whatsapp_phone_number': 'about', 'email_address': 'about', 'position_role': 'about',
-    'cbo_name': 'organisation', 'year_incorporated': 'organisation', 'cbo_office_address': 'organisation', 'cbo_program_locations': 'organisation',
-    'bank_name': 'finances', 'bank_contact_information': 'finances', 'registered_bank_account': 'finances', 'full_cbo_budget': 'finances',
-    'total_cbo_expenses': 'finances', 'expense_distribution': 'finances', 'debt_liabilities': 'finances', 'cash_reserves': 'finances', 'grants_obtained': 'finances',
-    'milestones': 'impact', 'anecdotal_story': 'impact', 'additional_tracking_fields': 'impact', 'references': 'impact',
-    'signature_and_date': 'signoff',
-  } %}
-  {% set field_tips = {
-    'whatsapp_phone_number': 'Kumbu sends your login details and updates to this number. Include the country code, for example +254.',
-    'email_address': 'Optional. With an email, Kumbu can set up your sign-in as soon as the form syncs.',
-    'cbo_name': 'Write the name exactly as it appears on your registration certificate.',
-    'year_incorporated': 'The four-digit year your organisation was registered, for example 2016.',
-    'cbo_program_locations': 'List the villages, wards, or sub-counties where you run programmes.',
-    'registered_bank_account': 'Choose Yes only if the account belongs to the organisation and is used for its programmes.',
-    'full_cbo_budget': 'Total money the organisation planned to spend last year, in Kenyan shillings.',
-    'additional_tracking_fields': 'Anything else you track, such as members served or crops sold, so it can be added to your bookkeeping sheet.',
-    'references': 'People outside the organisation who know your work, such as a chief, a partner, or a past donor.',
-    'signature_and_date': "Type your full name and today's date. This confirms the answers are accurate.",
-  } %}
-  {% set input_modes = {
-    'whatsapp_phone_number': ('tel', 'tel'),
-    'email_address': ('email', 'email'),
-    'year_incorporated': ('text', 'numeric'),
-    'full_cbo_budget': ('text', 'decimal'),
-    'total_cbo_expenses': ('text', 'decimal'),
-    'debt_liabilities': ('text', 'decimal'),
-    'cash_reserves': ('text', 'decimal'),
-  } %}
+  {% macro intake_field(field) %}
+    {% set mode_type = field.input_type or 'text' %}
+    {% set mode_input = field.input_mode or 'text' %}
+    <div class="kf-field{% if field.wide or field.field_type == 'long_text' or (field.title or '')|length > 70 %} kf-field--wide{% endif %}">
+      <label class="kf-label" for="field-{{ field.id }}">
+        <span>{{ field.title }}</span>
+        {% if field.required %}<span class="kf-required" aria-hidden="true">*</span>{% endif %}
+        {% if field.help %}{{ info_tip(field.help) }}{% endif %}
+      </label>
+      {% if field.field_type == 'choice' %}
+        <select id="field-{{ field.id }}" name="{{ field.id }}" data-field-id="{{ field.id }}" {% if field.required %}required{% endif %}>
+          <option value="">Select an option</option>
+          {% for choice in field.choices %}
+            <option value="{{ choice }}">{{ choice }}</option>
+          {% endfor %}
+        </select>
+      {% elif field.field_type == 'long_text' %}
+        <textarea id="field-{{ field.id }}" name="{{ field.id }}" data-field-id="{{ field.id }}" placeholder="{{ field.placeholder or '' }}" {% if field.required %}required{% endif %}></textarea>
+      {% else %}
+        <input id="field-{{ field.id }}" type="{{ mode_type }}" inputmode="{{ mode_input }}" name="{{ field.id }}" data-field-id="{{ field.id }}" placeholder="{{ field.placeholder or '' }}" {% if field.required %}required{% endif %} autocomplete="off">
+      {% endif %}
+    </div>
+  {% endmacro %}
 
   <main class="kf-shell">
     <header class="kf-hero">
       <div class="kf-hero__copy">
         <span class="kf-eyebrow"><i class="fas fa-seedling" aria-hidden="true"></i> Organisation sign-up</span>
         <h1>Add your organisation to <span translate="no">Kumbu Connect</span></h1>
-        <p class="kf-hero__lead">Fill in this form to create your organisation's profile. It works without signal. Your answers save on this phone as you type, and everything is sent when you are back online.</p>
+        <p class="kf-hero__lead">Starred questions are enough to join. Open Add detail when you have more, or add a photo of a document at the end. Rough numbers are fine. The form still saves on this phone and sends when you are back online.</p>
       </div>
       <div class="kf-chips">
         <span id="intakeConnectivityBadge" class="intake-offline-pill">Checking connection</span>
@@ -266,46 +285,41 @@
       <section class="kf-card">
         <form id="intakeOfflineForm" class="kf-stack" novalidate>
           {% set fields = offline_payload.form.fields %}
-          {% for section_key, section_title, section_sub in section_order %}
-            {% set section_fields = [] %}
-            {% for field in fields %}
-              {% if section_for.get(field.id, 'other') == section_key %}
-                {% set _ = section_fields.append(field) %}
-              {% endif %}
-            {% endfor %}
-            {% if section_fields %}
-            <section class="in-section" aria-labelledby="section-{{ section_key }}">
+          {% for section in offline_payload.form.sections %}
+            {% set core_fields = fields|selectattr('section', 'equalto', section.id)|selectattr('depth', 'equalto', 'core')|list %}
+            {% set detail_fields = fields|selectattr('section', 'equalto', section.id)|selectattr('depth', 'equalto', 'detail')|list %}
+            {% if core_fields or detail_fields %}
+            <section class="in-section" aria-labelledby="section-{{ section.id }}">
               <div class="kf-card__title">
                 <span class="kf-step">{{ loop.index }}</span>
                 <div>
-                  <h2 id="section-{{ section_key }}">{{ section_title }}</h2>
-                  {% if section_sub %}<p class="kf-card__sub">{{ section_sub }}</p>{% endif %}
+                  {% if section.group %}<p class="in-kicker">{{ section.group }}</p>{% endif %}
+                  <h2 id="section-{{ section.id }}">{{ section.title }}</h2>
+                  {% if section.subtitle %}<p class="kf-card__sub">{{ section.subtitle }}</p>{% endif %}
                 </div>
               </div>
+              {% if core_fields %}
               <div class="kf-fields">
-                {% for field in section_fields %}
-                  {% set mode = input_modes.get(field.id, ('text', 'text')) %}
-                  <div class="kf-field{% if field.field_type == 'long_text' or (field.label or '')|length > 70 %} kf-field--wide{% endif %}">
-                    <label class="kf-label" for="field-{{ field.id }}">
-                      <span>{{ field.title }}</span>
-                      {% if field.required %}<span class="kf-required" aria-hidden="true">*</span>{% endif %}
-                      {% if field_tips.get(field.id) %}{{ info_tip(field_tips.get(field.id)) }}{% endif %}
-                    </label>
-                    {% if field.field_type == 'choice' %}
-                      <select id="field-{{ field.id }}" name="{{ field.id }}" data-field-id="{{ field.id }}" {% if field.required %}required{% endif %}>
-                        <option value="">Select an option</option>
-                        {% for choice in field.choices %}
-                          <option value="{{ choice }}">{{ choice }}</option>
-                        {% endfor %}
-                      </select>
-                    {% elif field.field_type == 'long_text' %}
-                      <textarea id="field-{{ field.id }}" name="{{ field.id }}" data-field-id="{{ field.id }}" {% if field.required %}required{% endif %}></textarea>
-                    {% else %}
-                      <input id="field-{{ field.id }}" type="{{ mode[0] }}" inputmode="{{ mode[1] }}" name="{{ field.id }}" data-field-id="{{ field.id }}" {% if field.required %}required{% endif %} autocomplete="off">
-                    {% endif %}
-                  </div>
+                {% for field in core_fields %}
+                  {{ intake_field(field) }}
                 {% endfor %}
               </div>
+              {% endif %}
+              {% if detail_fields %}
+              <details class="in-more">
+                <summary>
+                  <span>Add detail</span>
+                  {% if section.detail_summary %}<small>{{ section.detail_summary }}</small>{% endif %}
+                </summary>
+                <div class="in-more__body">
+                  <div class="kf-fields">
+                    {% for field in detail_fields %}
+                      {{ intake_field(field) }}
+                    {% endfor %}
+                  </div>
+                </div>
+              </details>
+              {% endif %}
             </section>
             {% endif %}
           {% endfor %}
@@ -316,7 +330,7 @@
                 <span class="kf-step"><i class="fas fa-camera" aria-hidden="true"></i></span>
                 <div>
                   <h2 id="section-uploads">Photos and records</h2>
-                  <p class="kf-card__sub">Optional, and very helpful to funders.</p>
+                  <p class="kf-card__sub">Optional. A photo stands in for a long answer.</p>
                 </div>
               </div>
               {{ info_tip('Files stay on this phone with your draft. Bookkeeping pages are read by Kumbu and turned into your starting bookkeeping sheet.') }}
@@ -325,6 +339,7 @@
               {% for upload_field in offline_payload.form.upload_fields %}
                 <div class="intake-offline-upload-card">
                   <div>
+                    {% if upload_field.group %}<p class="in-kicker">{{ upload_field.group }}</p>{% endif %}
                     <h3>{{ upload_field.title }}</h3>
                     <p>{{ upload_field.description }}</p>
                   </div>
@@ -377,7 +392,7 @@
               <span class="kf-step">1</span>
               <div>
                 <strong>Fill in the form</strong>
-                <span>Answer what you can. Required questions have a red star.</span>
+                <span>Starred questions are enough. Open Add detail, or add a photo, if you have more.</span>
               </div>
             </li>
             <li>

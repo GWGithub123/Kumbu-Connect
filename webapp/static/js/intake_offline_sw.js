@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kumbu-intake-offline-shell-v2';
+const CACHE_NAME = 'kumbu-intake-offline-shell-v3';
 
 const SHELL_ASSET_PATHS = [
   '/static/css/main.css',

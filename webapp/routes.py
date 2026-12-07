@@ -139,16 +139,17 @@ from .narrative_profile_service import (
 from .google_forms_service import (
     ADDITIONAL_TRACKING_FIELDS_TITLE,
     ANECDOTAL_STORY_TITLE,
-    BOOKKEEPING_UPLOAD_TITLE,
-    GENERAL_IMAGE_UPLOAD_TITLE,
+    CACHED_INTAKE_UPLOAD_KINDS,
     create_cbo_intake_form,
     download_drive_file,
+    ensure_intake_form_questions,
     ensure_intake_form_upload_guidance,
     expected_upload_question_titles,
     get_form_response_bundle,
     get_form_responses,
     get_intake_form_schema,
     google_forms_enabled,
+    upload_kind_for_question_title,
 )
 
 main_bp = Blueprint('main', __name__)
@@ -4005,27 +4006,13 @@ def _build_intake_profile_context(cbo: CBO, profile: dict, response_record: Goog
 
     intake_summary = dict(profile.get('intake_summary') or {})
     if answer_lookup is not None:
-        intake_summary.update({
-            'submitter_name': _google_form_answer_value(answer_lookup, 'Your full name') or intake_summary.get('submitter_name', ''),
-            'submitter_role': _google_form_answer_value(answer_lookup, 'Your position / role in the CBO') or intake_summary.get('submitter_role', ''),
-            'whatsapp_number': _google_form_answer_value(answer_lookup, 'WhatsApp phone number') or intake_summary.get('whatsapp_number', ''),
-            'email_address': _google_form_answer_value(answer_lookup, 'Email address') or intake_summary.get('email_address', ''),
-            'program_locations': _google_form_answer_value(answer_lookup, 'CBO Program Locations') or intake_summary.get('program_locations', ''),
-            'bank_name': _google_form_answer_value(answer_lookup, 'Financial Institution (Bank) Name') or intake_summary.get('bank_name', ''),
-            'bank_contact': _google_form_answer_value(answer_lookup, 'Financial Institution (Bank) Contact Information') or intake_summary.get('bank_contact', ''),
-            'dedicated_bank_account': _google_form_answer_value(answer_lookup, 'Do you have a registered bank account dedicated to CBO programs and activity?') or intake_summary.get('dedicated_bank_account', ''),
-            'full_budget': _format_kes_amount(_google_form_answer_value(answer_lookup, 'Full CBO budget (past year)')) or intake_summary.get('full_budget', ''),
-            'total_expenses': _format_kes_amount(_google_form_answer_value(answer_lookup, 'Total CBO expenses (past year)')) or intake_summary.get('total_expenses', ''),
-            'expense_distribution': _google_form_answer_value(answer_lookup, 'Describe how expenses were distributed') or intake_summary.get('expense_distribution', ''),
-            'debt_liabilities': _format_kes_amount(_google_form_answer_value(answer_lookup, 'CBO debt / liabilities')) or intake_summary.get('debt_liabilities', ''),
-            'cash_reserves': _format_kes_amount(_google_form_answer_value(answer_lookup, 'Full CBO cash reserves')) or intake_summary.get('cash_reserves', ''),
-            'grants': _google_form_answer_value(answer_lookup, 'Describe past and present grants obtained (donor, amount, dates, purpose)') or intake_summary.get('grants', ''),
-            'milestones': _google_form_answer_value(answer_lookup, 'Describe any milestones achieved in the past three years') or intake_summary.get('milestones', ''),
-            'references': _google_form_answer_value(answer_lookup, 'Please list three references: name, contact information (WhatsApp / email), and relationship with the CBO') or intake_summary.get('references', ''),
-            'additional_tracking_fields': _split_intake_list_value(_google_form_answer_value(answer_lookup, ADDITIONAL_TRACKING_FIELDS_TITLE)) or intake_summary.get('additional_tracking_fields', []),
-        })
+        for key, value in _collect_intake_summary(answer_lookup).items():
+            if value:
+                intake_summary[key] = value
 
-    anecdotal_story = _google_form_answer_value(answer_lookup, ANECDOTAL_STORY_TITLE) if answer_lookup is not None else ''
+    anecdotal_story = str(intake_summary.get('anecdotal_story') or '')
+    if answer_lookup is not None:
+        anecdotal_story = _google_form_answer_value(answer_lookup, ANECDOTAL_STORY_TITLE) or anecdotal_story
     success_story = profile.get('success_story') or {}
     story_text = anecdotal_story or intake_summary.get('anecdotal_story') or _success_story_text(success_story)
     email_address = intake_summary.get('email_address') or (resolved_response.respondent_email if resolved_response else '')
@@ -4060,12 +4047,21 @@ def _build_intake_profile_context(cbo: CBO, profile: dict, response_record: Goog
         'intake_summary': intake_summary,
         'has_substantive_input': bool(
             story_text
-            or intake_summary.get('milestones')
-            or intake_summary.get('grants')
-            or intake_summary.get('full_budget')
-            or intake_summary.get('total_expenses')
-            or intake_summary.get('program_locations')
-            or intake_summary.get('references')
+            or any(intake_summary.get(key) for key in (
+                'mission_statement',
+                'problem_statement',
+                'objectives',
+                'past_projects',
+                'milestones',
+                'grants',
+                'full_budget',
+                'total_expenses',
+                'funds_handled_last_year',
+                'program_locations',
+                'references',
+                'registration_status',
+                'monitoring_status',
+            ))
             or (intake_summary.get('additional_tracking_fields') or [])
         ),
     }
@@ -4255,19 +4251,11 @@ def _request_claude_profile_customization(cbo: CBO, profile: dict, intake_contex
             'org_type': profile.get('org_type') or cbo.org_type,
         },
         'intake': {
-            'submitter_name': intake_context.get('submitter_name'),
-            'submitter_role': intake_context.get('submitter_role'),
-            'program_locations': intake_context.get('program_locations'),
-            'bank_name': intake_context.get('bank_name'),
-            'full_budget': intake_context.get('full_budget'),
-            'total_expenses': intake_context.get('total_expenses'),
-            'cash_reserves': intake_context.get('cash_reserves'),
-            'debt_liabilities': intake_context.get('debt_liabilities'),
-            'grants': intake_context.get('grants'),
-            'milestones': intake_context.get('milestones'),
-            'references': intake_context.get('references'),
-            'additional_tracking_fields': intake_context.get('additional_tracking_fields') or [],
-            'anecdotal_story': intake_context.get('anecdotal_story'),
+            key: value
+            for key, value in (intake_context.get('intake_summary') or {}).items()
+            if value
+        } | {
+            'anecdotal_story': intake_context.get('anecdotal_story') or '',
         },
         'bookkeeping': {
             'document_count': bookkeeping_context.get('document_count'),
@@ -5809,14 +5797,7 @@ def _parse_google_timestamp(value: str | None) -> datetime | None:
 
 
 def _normalize_google_form_upload_kind(question_title: str) -> str:
-    normalized = re.sub(r'[^a-z0-9]+', ' ', str(question_title or '').lower()).strip()
-    if normalized == GENERAL_IMAGE_UPLOAD_TITLE.lower() or (
-        'general' in normalized and 'cbo' in normalized and 'image' in normalized
-    ):
-        return 'general_image'
-    if normalized == BOOKKEEPING_UPLOAD_TITLE.lower() or 'bookkeeping' in normalized:
-        return 'bookkeeping_document'
-    return 'other'
+    return upload_kind_for_question_title(question_title)
 
 
 def _google_form_upload_extension(filename: str, mime_type: str) -> str:
@@ -6083,6 +6064,29 @@ def _format_kes_amount(value) -> str:
     return f'KSh {amount:,.2f}'
 
 
+def _collect_intake_summary(answer_lookup: dict[str, dict] | None) -> dict:
+    """Read intake answers into profile keys using the form schema."""
+    summary = {}
+    if not answer_lookup:
+        return summary
+    for field in get_intake_form_schema().get('fields', []):
+        key = str(field.get('summary_key') or '').strip()
+        title = str(field.get('title') or '').strip()
+        if not key or not title:
+            continue
+        value = _google_form_answer_value(answer_lookup, title)
+        if not value:
+            continue
+        summary_format = field.get('summary_format') or 'text'
+        if summary_format == 'money':
+            summary[key] = _format_kes_amount(value)
+        elif summary_format == 'list':
+            summary[key] = _split_intake_list_value(value)
+        else:
+            summary[key] = value
+    return summary
+
+
 def _merge_google_form_profile(cbo: CBO, answer_lookup: dict[str, dict], response_record: GoogleFormResponse) -> dict:
     profile = _safe_json(cbo.ai_profile_json)
     leadership = dict(profile.get('leadership') or {})
@@ -6090,43 +6094,34 @@ def _merge_google_form_profile(cbo: CBO, answer_lookup: dict[str, dict], respons
     flagship_project = dict(profile.get('flagship_project') or {})
     success_story = dict(profile.get('success_story') or {})
 
-    submitter_name = _google_form_answer_value(answer_lookup, 'Your full name')
-    submitter_role = _google_form_answer_value(answer_lookup, 'Your position / role in the CBO')
-    cbo_name = _google_form_answer_value(answer_lookup, 'CBO Name') or cbo.name
-    founded_year = _google_form_answer_value(answer_lookup, 'Year Incorporated')
-    office_address = _google_form_answer_value(answer_lookup, 'CBO Office Address')
-    program_locations = _google_form_answer_value(answer_lookup, 'CBO Program Locations')
-    whatsapp_number = _google_form_answer_value(answer_lookup, 'WhatsApp phone number')
-    email_address = _google_form_answer_value(answer_lookup, 'Email address') or response_record.respondent_email
-    bank_name = _google_form_answer_value(answer_lookup, 'Financial Institution (Bank) Name')
-    bank_contact = _google_form_answer_value(answer_lookup, 'Financial Institution (Bank) Contact Information')
-    dedicated_bank_account = _google_form_answer_value(
-        answer_lookup,
-        'Do you have a registered bank account dedicated to CBO programs and activity?',
-    )
-    full_budget = _google_form_answer_value(answer_lookup, 'Full CBO budget (past year)')
-    total_expenses = _google_form_answer_value(answer_lookup, 'Total CBO expenses (past year)')
-    expense_distribution = _google_form_answer_value(answer_lookup, 'Describe how expenses were distributed')
-    debt_liabilities = _google_form_answer_value(answer_lookup, 'CBO debt / liabilities')
-    cash_reserves = _google_form_answer_value(answer_lookup, 'Full CBO cash reserves')
-    grants = _google_form_answer_value(
-        answer_lookup,
-        'Describe past and present grants obtained (donor, amount, dates, purpose)',
-    )
-    milestones = _google_form_answer_value(answer_lookup, 'Describe any milestones achieved in the past three years')
-    anecdotal_story = _google_form_answer_value(answer_lookup, ANECDOTAL_STORY_TITLE)
-    references = _google_form_answer_value(
-        answer_lookup,
-        'Please list three references: name, contact information (WhatsApp / email), and relationship with the CBO',
-    )
-    additional_tracking_fields = _split_intake_list_value(
-        _google_form_answer_value(answer_lookup, ADDITIONAL_TRACKING_FIELDS_TITLE)
-    )
+    summary = _collect_intake_summary(answer_lookup)
+    submitter_name = summary.get('submitter_name') or ''
+    submitter_role = summary.get('submitter_role') or ''
+    cbo_name = summary.get('cbo_name') or cbo.name
+    founded_year = summary.get('founded_year') or ''
+    office_address = summary.get('office_address') or ''
+    program_locations = summary.get('program_locations') or ''
+    email_address = summary.get('email_address') or response_record.respondent_email or ''
+    dedicated_bank_account = summary.get('dedicated_bank_account') or ''
+    full_budget = summary.get('full_budget') or ''
+    total_expenses = summary.get('total_expenses') or ''
+    expense_distribution = summary.get('expense_distribution') or ''
+    debt_liabilities = summary.get('debt_liabilities') or ''
+    cash_reserves = summary.get('cash_reserves') or ''
+    grants = summary.get('grants') or ''
+    milestones = summary.get('milestones') or ''
+    past_projects = summary.get('past_projects') or ''
+    anecdotal_story = summary.get('anecdotal_story') or ''
+    mission = summary.get('mission_statement') or ''
+    if email_address:
+        summary['email_address'] = email_address
 
-    location = program_locations or office_address or profile.get('location') or cbo.location
+    location = summary.get('main_county') or program_locations or office_address or profile.get('location') or cbo.location
     tagline = str(profile.get('tagline') or '').strip()
     if anecdotal_story:
         tagline = re.split(r'(?<=[.!?])\s+', anecdotal_story.strip())[0][:180]
+    elif mission:
+        tagline = mission[:180]
     elif not tagline and location:
         tagline = f'Community-based organisation serving {location}.'
 
@@ -6140,22 +6135,32 @@ def _merge_google_form_profile(cbo: CBO, answer_lookup: dict[str, dict], respons
             leadership['program_director'] = submitter_name
 
     if full_budget:
-        financial_data['total_revenue'] = _format_kes_amount(full_budget)
+        financial_data['total_revenue'] = full_budget
+    if summary.get('funds_handled_last_year'):
+        financial_data['funds_handled_last_year'] = summary['funds_handled_last_year']
     if debt_liabilities:
-        financial_data['avg_rental_fee'] = _format_kes_amount(debt_liabilities) or debt_liabilities
+        financial_data['avg_rental_fee'] = debt_liabilities
     if total_expenses:
-        financial_data['maintenance_costs'] = _format_kes_amount(total_expenses)
+        financial_data['maintenance_costs'] = total_expenses
     if cash_reserves:
-        financial_data['damage_fees_collected'] = _format_kes_amount(cash_reserves)
+        financial_data['damage_fees_collected'] = cash_reserves
 
-    operational_model_notes = [value for value in [dedicated_bank_account, expense_distribution, grants] if value]
+    operational_model_notes = [
+        value for value in [
+            dedicated_bank_account,
+            summary.get('funding_history_status'),
+            summary.get('audit_status'),
+            expense_distribution,
+            grants,
+        ] if value
+    ]
     if operational_model_notes:
         financial_data['operational_model'] = ' | '.join(operational_model_notes)
 
-    if milestones:
+    if past_projects or milestones:
         flagship_project = {
-            'title': 'Recent Milestones',
-            'summary': milestones,
+            'title': 'Past projects' if past_projects else 'Recent Milestones',
+            'summary': past_projects or milestones,
             'stats': flagship_project.get('stats', []),
         }
 
@@ -6175,39 +6180,57 @@ def _merge_google_form_profile(cbo: CBO, answer_lookup: dict[str, dict], respons
             'processed_at': upload.processed_at.isoformat() if upload.processed_at else '',
         })
 
+    default_focus = 'Community development, local service delivery'
+    focus_areas = str(profile.get('focus_areas') or '').strip()
+    objectives = summary.get('objectives') or ''
+    if objectives and (not focus_areas or focus_areas == default_focus):
+        focus_areas = objectives
+    elif not focus_areas:
+        focus_areas = default_focus
+
+    governance_keys = (
+        'leadership_rule',
+        'leadership_term',
+        'declaration_status',
+        'constitution_status',
+        'org_structure',
+        'org_structure_notes',
+        'member_count',
+        'board_status',
+        'board_list',
+    )
+    governance = {key: summary[key] for key in governance_keys if summary.get(key)}
+    governance_note = ' · '.join(
+        summary[key]
+        for key in ('leadership_rule', 'constitution_status', 'declaration_status', 'org_structure', 'board_status')
+        if summary.get(key)
+    )
+    registration = {
+        key: summary[key]
+        for key in ('registration_status', 'registration_number', 'registration_body', 'years_operating')
+        if summary.get(key)
+    }
+
     profile.update({
         'name': cbo_name,
         'tagline': tagline,
+        'mission': mission or profile.get('mission', ''),
         'address': office_address or profile.get('address', ''),
         'location': location,
         'founded_year': founded_year or profile.get('founded_year', ''),
+        'years_operating': summary.get('years_operating') or profile.get('years_operating', ''),
+        'registration': registration or profile.get('registration') or {},
+        'governance': governance or profile.get('governance') or {},
+        'governance_note': governance_note or profile.get('governance_note', ''),
         'org_type': profile.get('org_type') or cbo.org_type or 'Community-Based Organisation (CBO)',
-        'focus_areas': profile.get('focus_areas') or 'Community development, local service delivery',
+        'focus_areas': focus_areas,
         'leadership': leadership,
         'financial_data': financial_data,
         'flagship_project': flagship_project,
         'success_story': success_story,
         'join_us': profile.get('join_us') or 'Contact the organisation to collaborate, support programs, or request more information.',
         'classifications': profile.get('classifications') or [cbo.cbo_identifier or 'community'],
-        'intake_summary': {
-            'submitter_name': submitter_name,
-            'submitter_role': submitter_role,
-            'whatsapp_number': whatsapp_number,
-            'email_address': email_address,
-            'program_locations': program_locations,
-            'bank_name': bank_name,
-            'bank_contact': bank_contact,
-            'dedicated_bank_account': dedicated_bank_account,
-            'full_budget': _format_kes_amount(full_budget),
-            'total_expenses': _format_kes_amount(total_expenses),
-            'expense_distribution': expense_distribution,
-            'debt_liabilities': _format_kes_amount(debt_liabilities) or debt_liabilities,
-            'cash_reserves': _format_kes_amount(cash_reserves),
-            'grants': grants,
-            'milestones': milestones,
-            'references': references,
-            'additional_tracking_fields': additional_tracking_fields,
-        },
+        'intake_summary': summary,
         'intake_uploads': intake_uploads,
     })
     return profile
@@ -6392,6 +6415,7 @@ def _merge_intake_sync_results(result: dict, item_result: dict) -> None:
         'new_uploads',
         'processed_general_images',
         'processed_bookkeeping_documents',
+        'processed_supporting_documents',
         'provisioned_accounts',
     ):
         result[key] += int(item_result.get(key) or 0)
@@ -6420,6 +6444,7 @@ def _ingest_intake_response_payload(cbo: CBO, response_payload: dict, inline_upl
         'new_uploads': 0,
         'processed_general_images': 0,
         'processed_bookkeeping_documents': 0,
+        'processed_supporting_documents': 0,
         'provisioned_accounts': 0,
         'failures': [],
         'duplicate_response': False,
@@ -6523,8 +6548,8 @@ def _ingest_intake_response_payload(cbo: CBO, response_payload: dict, inline_upl
             result['new_uploads'] += 1
 
         needs_bookkeeping_processing = upload.upload_kind == 'bookkeeping_document' and not upload.bookkeeping_document_id
-        needs_general_image_cache = upload.upload_kind == 'general_image' and not upload.stored_path
-        if not needs_bookkeeping_processing and not needs_general_image_cache:
+        needs_file_cache = upload.upload_kind in CACHED_INTAKE_UPLOAD_KINDS and not upload.stored_path
+        if not needs_bookkeeping_processing and not needs_file_cache:
             continue
 
         try:
@@ -6594,7 +6619,7 @@ def _ingest_intake_response_payload(cbo: CBO, response_payload: dict, inline_upl
                 result['failures'].append(f"{upload.original_filename or upload.drive_file_id}: {exc}")
             continue
 
-        if needs_general_image_cache:
+        if needs_file_cache:
             try:
                 stored = _store_google_form_upload_file(
                     target_cbo,
@@ -6609,7 +6634,10 @@ def _ingest_intake_response_payload(cbo: CBO, response_payload: dict, inline_upl
                 upload.processed_at = datetime.utcnow()
                 db.session.add(upload)
                 db.session.commit()
-                result['processed_general_images'] += 1
+                if upload.upload_kind == 'general_image':
+                    result['processed_general_images'] += 1
+                else:
+                    result['processed_supporting_documents'] += 1
             except RuntimeError as exc:
                 db.session.rollback()
                 upload = GoogleFormUpload.query.get(upload.id)
@@ -6687,6 +6715,7 @@ def _sync_google_form_responses(cbo: CBO) -> dict:
     if not cbo.intake_form_id:
         raise RuntimeError('No intake form exists for this CBO yet.')
 
+    ensure_intake_form_questions(cbo.intake_form_id)
     ensure_intake_form_upload_guidance(cbo.intake_form_id)
     bundle = get_form_response_bundle(cbo.intake_form_id)
     result = {
@@ -6695,6 +6724,7 @@ def _sync_google_form_responses(cbo: CBO) -> dict:
         'new_uploads': 0,
         'processed_general_images': 0,
         'processed_bookkeeping_documents': 0,
+        'processed_supporting_documents': 0,
         'provisioned_accounts': 0,
         'failures': [],
     }

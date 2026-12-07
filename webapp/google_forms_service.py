@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 from io import BytesIO
 from typing import Any
 
@@ -28,16 +29,30 @@ _DRIVE_SCOPES = [
 
 GENERAL_IMAGE_UPLOAD_TITLE = 'General CBO Images'
 BOOKKEEPING_UPLOAD_TITLE = 'Bookkeeping Document Images'
+REGISTRATION_UPLOAD_TITLE = 'Registration certificate'
+GOVERNANCE_UPLOAD_TITLE = 'Governance documents'
+FINANCIAL_STATEMENT_UPLOAD_TITLE = 'Audited accounts or financial statement'
+MONITORING_UPLOAD_TITLE = 'Monitoring and evaluation plan'
 ANECDOTAL_STORY_TITLE = "Share one anecdotal story that captures your CBO's impact"
 ADDITIONAL_TRACKING_FIELDS_TITLE = 'Additional operations and data collection to include in your bookkeeping workspace'
+
+CACHED_INTAKE_UPLOAD_KINDS = frozenset({
+    'general_image',
+    'registration_document',
+    'governance_document',
+    'financial_statement',
+    'monitoring_plan',
+})
 
 _UPLOAD_GUIDANCE_ITEMS: list[dict[str, str]] = [
     {
         'title': 'Supporting Uploads',
         'description': (
             'Google Forms API cannot create file-upload questions programmatically. '
-            'Open the Edit Form link after creation and add two File upload questions with the exact titles '
-            f'"{GENERAL_IMAGE_UPLOAD_TITLE}" and "{BOOKKEEPING_UPLOAD_TITLE}" so Kumbu Connect can sync those files.'
+            'Open the Edit Form link after creation and add File upload questions with these exact titles so '
+            f'Kumbu Connect can sync them: "{GENERAL_IMAGE_UPLOAD_TITLE}", "{BOOKKEEPING_UPLOAD_TITLE}", '
+            f'"{REGISTRATION_UPLOAD_TITLE}", "{GOVERNANCE_UPLOAD_TITLE}", "{FINANCIAL_STATEMENT_UPLOAD_TITLE}", '
+            f'and "{MONITORING_UPLOAD_TITLE}".'
         ),
     },
     {
@@ -54,203 +69,712 @@ _UPLOAD_GUIDANCE_ITEMS: list[dict[str, str]] = [
             'to collect ledger pages, receipts, cashbooks, and other bookkeeping records for digitization.'
         ),
     },
+    {
+        'title': 'Add File Upload Question: Registration certificate',
+        'description': (
+            f'In the form editor, insert a File upload question titled exactly "{REGISTRATION_UPLOAD_TITLE}" '
+            'for a photo or PDF of the registration certificate or acknowledgement.'
+        ),
+    },
+    {
+        'title': 'Add File Upload Question: Governance documents',
+        'description': (
+            f'In the form editor, insert a File upload question titled exactly "{GOVERNANCE_UPLOAD_TITLE}" '
+            'for the constitution, a signed declaration, or the board list.'
+        ),
+    },
+    {
+        'title': 'Add File Upload Question: Audited accounts or financial statement',
+        'description': (
+            f'In the form editor, insert a File upload question titled exactly "{FINANCIAL_STATEMENT_UPLOAD_TITLE}" '
+            'for the latest audited accounts, review, or financial statement.'
+        ),
+    },
+    {
+        'title': 'Add File Upload Question: Monitoring and evaluation plan',
+        'description': (
+            f'In the form editor, insert a File upload question titled exactly "{MONITORING_UPLOAD_TITLE}" '
+            'for a monitoring plan or a page that shows what the organisation tracks.'
+        ),
+    },
 ]
 
+def _intake_field(**kwargs) -> dict[str, Any]:
+    """Build one intake question.
+
+    `depth` is `core` for the short path, or `detail` for the optional
+    follow-ups. Required questions stay on the core path so a person is
+    never blocked by a hidden field.
+    """
+    spec = {
+        'field_type': 'short_text',
+        'required': False,
+        'choices': [],
+        'section': 'baseline',
+        'depth': 'detail',
+        'help': '',
+        'placeholder': '',
+        'input_type': 'text',
+        'input_mode': 'text',
+        'wide': False,
+        'summary_key': '',
+        'summary_format': 'text',
+        'covers': [],
+    }
+    spec.update(kwargs)
+    if spec['field_type'] == 'long_text':
+        spec['question_type'] = 'PARAGRAPH'
+        spec['wide'] = True
+    elif spec['field_type'] == 'choice':
+        spec['question_type'] = 'CHOICE'
+    else:
+        spec['question_type'] = 'SHORT_ANSWER'
+    return spec
+
+
+_INTAKE_SECTIONS: list[dict[str, str]] = [
+    {
+        'id': 'about',
+        'group': 'Baseline',
+        'title': 'About you',
+        'subtitle': 'Who is filling this in. This is the contact on the profile.',
+        'detail_summary': 'Another phone number, and the best way to reach the organisation',
+        'form_description': 'Who is submitting this form. Starred questions are enough to continue. Other questions can be left blank.',
+    },
+    {
+        'id': 'baseline',
+        'group': 'Baseline',
+        'title': 'Baseline',
+        'subtitle': 'Name, registration, and purpose. A short answer is enough.',
+        'detail_summary': 'Registration number, who registered you, and the exact year',
+        'form_description': 'Name, registration, how long you have operated, and a one-sentence mission. A short answer is enough.',
+    },
+    {
+        'id': 'governance',
+        'group': 'Governance',
+        'title': 'Governance',
+        'subtitle': 'Optional. One choice per question is enough.',
+        'detail_summary': 'Terms of office, declarations, member numbers, and the board list',
+        'form_description': 'How the organisation is run. Leave a question blank if you do not have that document yet. A photo of the document is enough.',
+    },
+    {
+        'id': 'financial',
+        'group': 'Financial',
+        'title': 'Financial',
+        'subtitle': 'The bank question is required. Everything else can be a rough number, in Kenyan shillings.',
+        'detail_summary': 'Bank name, expenses, reserves, debt, and past grants',
+        'form_description': 'Use Kenyan shillings. Approximate numbers are fine. Do not enter a full bank account number.',
+    },
+    {
+        'id': 'program',
+        'group': 'Program',
+        'title': 'Program',
+        'subtitle': 'Optional. One sentence or a single choice is enough.',
+        'detail_summary': 'Project write-ups, what you measure, a story, and references',
+        'form_description': 'What the organisation does, where, and how it knows the work is succeeding. Short answers are enough.',
+    },
+    {
+        'id': 'signoff',
+        'group': '',
+        'title': 'Sign off',
+        'subtitle': 'Confirm the answers are true.',
+        'detail_summary': '',
+        'form_description': 'Type your name and today\'s date to confirm the answers are accurate.',
+    },
+]
+
+
 _INTAKE_FIELD_SPECS: list[dict[str, Any]] = [
-    {
-        'id': 'full_name',
-        'title': 'Your full name',
-        'field_type': 'short_text',
-        'question_type': 'SHORT_ANSWER',
-        'required': True,
-        'choices': [],
-    },
-    {
-        'id': 'whatsapp_phone_number',
-        'title': 'WhatsApp phone number',
-        'field_type': 'short_text',
-        'question_type': 'SHORT_ANSWER',
-        'required': True,
-        'choices': [],
-    },
-    {
-        'id': 'email_address',
-        'title': 'Email address',
-        'field_type': 'short_text',
-        'question_type': 'SHORT_ANSWER',
-        'required': False,
-        'choices': [],
-    },
-    {
-        'id': 'position_role',
-        'title': 'Your position / role in the CBO',
-        'field_type': 'short_text',
-        'question_type': 'SHORT_ANSWER',
-        'required': True,
-        'choices': [],
-    },
-    {
-        'id': 'cbo_name',
-        'title': 'CBO Name',
-        'field_type': 'short_text',
-        'question_type': 'SHORT_ANSWER',
-        'required': True,
-        'choices': [],
-    },
-    {
-        'id': 'year_incorporated',
-        'title': 'Year Incorporated',
-        'field_type': 'short_text',
-        'question_type': 'SHORT_ANSWER',
-        'required': True,
-        'choices': [],
-    },
-    {
-        'id': 'cbo_office_address',
-        'title': 'CBO Office Address',
-        'field_type': 'short_text',
-        'question_type': 'SHORT_ANSWER',
-        'required': True,
-        'choices': [],
-    },
-    {
-        'id': 'cbo_program_locations',
-        'title': 'CBO Program Locations',
-        'field_type': 'long_text',
-        'question_type': 'PARAGRAPH',
-        'required': False,
-        'choices': [],
-    },
-    {
-        'id': 'bank_name',
-        'title': 'Financial Institution (Bank) Name',
-        'field_type': 'short_text',
-        'question_type': 'SHORT_ANSWER',
-        'required': False,
-        'choices': [],
-    },
-    {
-        'id': 'bank_contact_information',
-        'title': 'Financial Institution (Bank) Contact Information',
-        'field_type': 'short_text',
-        'question_type': 'SHORT_ANSWER',
-        'required': False,
-        'choices': [],
-    },
-    {
-        'id': 'registered_bank_account',
-        'title': 'Do you have a registered bank account dedicated to CBO programs and activity?',
-        'field_type': 'choice',
-        'question_type': 'CHOICE',
-        'required': True,
-        'choices': ['Yes', 'No'],
-    },
-    {
-        'id': 'full_cbo_budget',
-        'title': 'Full CBO budget (past year)',
-        'field_type': 'short_text',
-        'question_type': 'SHORT_ANSWER',
-        'required': False,
-        'choices': [],
-    },
-    {
-        'id': 'total_cbo_expenses',
-        'title': 'Total CBO expenses (past year)',
-        'field_type': 'short_text',
-        'question_type': 'SHORT_ANSWER',
-        'required': False,
-        'choices': [],
-    },
-    {
-        'id': 'expense_distribution',
-        'title': 'Describe how expenses were distributed',
-        'field_type': 'long_text',
-        'question_type': 'PARAGRAPH',
-        'required': False,
-        'choices': [],
-    },
-    {
-        'id': 'debt_liabilities',
-        'title': 'CBO debt / liabilities',
-        'field_type': 'short_text',
-        'question_type': 'SHORT_ANSWER',
-        'required': False,
-        'choices': [],
-    },
-    {
-        'id': 'cash_reserves',
-        'title': 'Full CBO cash reserves',
-        'field_type': 'short_text',
-        'question_type': 'SHORT_ANSWER',
-        'required': False,
-        'choices': [],
-    },
-    {
-        'id': 'grants_obtained',
-        'title': 'Describe past and present grants obtained (donor, amount, dates, purpose)',
-        'field_type': 'long_text',
-        'question_type': 'PARAGRAPH',
-        'required': False,
-        'choices': [],
-    },
-    {
-        'id': 'milestones',
-        'title': 'Describe any milestones achieved in the past three years',
-        'field_type': 'long_text',
-        'question_type': 'PARAGRAPH',
-        'required': False,
-        'choices': [],
-    },
-    {
-        'id': 'anecdotal_story',
-        'title': ANECDOTAL_STORY_TITLE,
-        'field_type': 'long_text',
-        'question_type': 'PARAGRAPH',
-        'required': False,
-        'choices': [],
-    },
-    {
-        'id': 'additional_tracking_fields',
-        'title': ADDITIONAL_TRACKING_FIELDS_TITLE,
-        'field_type': 'long_text',
-        'question_type': 'PARAGRAPH',
-        'required': False,
-        'choices': [],
-    },
-    {
-        'id': 'references',
-        'title': 'Please list three references: name, contact information (WhatsApp / email), and relationship with the CBO',
-        'field_type': 'long_text',
-        'question_type': 'PARAGRAPH',
-        'required': False,
-        'choices': [],
-    },
-    {
-        'id': 'signature_and_date',
-        'title': 'Signature and Date',
-        'field_type': 'short_text',
-        'question_type': 'SHORT_ANSWER',
-        'required': True,
-        'choices': [],
-    },
+    _intake_field(
+        id='full_name',
+        title='Your full name',
+        required=True,
+        section='about',
+        depth='core',
+        summary_key='submitter_name',
+        covers=['contact'],
+    ),
+    _intake_field(
+        id='whatsapp_phone_number',
+        title='WhatsApp phone number',
+        required=True,
+        section='about',
+        depth='core',
+        help='Kumbu sends login details and updates to this number. Include the country code, for example +254.',
+        placeholder='+2547...',
+        input_type='tel',
+        input_mode='tel',
+        summary_key='whatsapp_number',
+        covers=['contact'],
+    ),
+    _intake_field(
+        id='email_address',
+        title='Email address',
+        section='about',
+        depth='core',
+        help='Optional. With an email, Kumbu can set up sign-in as soon as the form syncs.',
+        placeholder='name@email.com',
+        input_type='email',
+        input_mode='email',
+        summary_key='email_address',
+        covers=['contact'],
+    ),
+    _intake_field(
+        id='position_role',
+        title='Your position / role in the CBO',
+        required=True,
+        section='about',
+        depth='core',
+        placeholder='Chairperson, treasurer, coordinator...',
+        summary_key='submitter_role',
+        covers=['contact'],
+    ),
+    _intake_field(
+        id='preferred_contact',
+        title='Best way to reach the organisation',
+        field_type='choice',
+        section='about',
+        depth='detail',
+        choices=['WhatsApp', 'Phone call', 'Email'],
+        summary_key='preferred_contact',
+        covers=['contact'],
+    ),
+    _intake_field(
+        id='organisation_phone',
+        title='Organisation phone, if it is different from your WhatsApp',
+        section='about',
+        depth='detail',
+        placeholder='+2547...',
+        input_type='tel',
+        input_mode='tel',
+        summary_key='organisation_phone',
+        covers=['contact'],
+    ),
+    _intake_field(
+        id='cbo_name',
+        title='CBO Name',
+        required=True,
+        section='baseline',
+        depth='core',
+        help='Write the name exactly as it appears on the registration certificate.',
+        summary_key='cbo_name',
+        covers=['name'],
+    ),
+    _intake_field(
+        id='registration_status',
+        title='Registration status',
+        field_type='choice',
+        required=True,
+        section='baseline',
+        depth='core',
+        help='Registered means you have a certificate or acknowledgement. In progress is fine.',
+        choices=['Registered', 'Registration in progress', 'Not registered yet', 'Not sure'],
+        summary_key='registration_status',
+        covers=['registration'],
+    ),
+    _intake_field(
+        id='years_operating',
+        title='How long has the organisation been operating?',
+        field_type='choice',
+        required=True,
+        section='baseline',
+        depth='core',
+        wide=True,
+        help='A range is enough. Add the exact year under Add detail if you know it.',
+        choices=['Less than 1 year', '1 to 3 years', '4 to 10 years', 'More than 10 years'],
+        summary_key='years_operating',
+        covers=['years_operating'],
+    ),
+    _intake_field(
+        id='mission_statement',
+        title='Mission in one sentence',
+        required=True,
+        section='baseline',
+        depth='core',
+        wide=True,
+        help='One sentence is enough.',
+        placeholder='We help farmers in Kakamega store and sell their harvest.',
+        summary_key='mission_statement',
+        covers=['mission'],
+    ),
+    _intake_field(
+        id='cbo_office_address',
+        title='CBO Office Address',
+        required=True,
+        section='baseline',
+        depth='core',
+        wide=True,
+        placeholder='Village, ward, county',
+        summary_key='office_address',
+        covers=['contact'],
+    ),
+    _intake_field(
+        id='registration_number',
+        title='Registration number',
+        section='baseline',
+        depth='detail',
+        help='Copy it from the certificate if you have one nearby.',
+        placeholder='For example, SOC/12345',
+        summary_key='registration_number',
+        covers=['registration'],
+    ),
+    _intake_field(
+        id='registration_body',
+        title='Where is the organisation registered?',
+        section='baseline',
+        depth='detail',
+        placeholder='Attorney General, or a county office',
+        summary_key='registration_body',
+        covers=['registration'],
+    ),
+    _intake_field(
+        id='year_incorporated',
+        title='Year Incorporated',
+        section='baseline',
+        depth='detail',
+        help='The four-digit year on the certificate, if you know it. For example 2016.',
+        placeholder='2016',
+        input_mode='numeric',
+        summary_key='founded_year',
+        covers=['years_operating'],
+    ),
+    _intake_field(
+        id='leadership_rule',
+        title='How are leaders chosen?',
+        field_type='choice',
+        section='governance',
+        depth='core',
+        choices=['Elected by members', 'Appointed', 'Founder still leads', 'Not formalised yet'],
+        summary_key='leadership_rule',
+        covers=['leadership_rule'],
+    ),
+    _intake_field(
+        id='constitution_status',
+        title='Does the organisation have a written constitution?',
+        field_type='choice',
+        section='governance',
+        depth='core',
+        wide=True,
+        choices=['Written constitution', 'Still a draft', 'No constitution yet'],
+        summary_key='constitution_status',
+        covers=['constitution'],
+    ),
+    _intake_field(
+        id='org_structure',
+        title='How is the organisation set up?',
+        field_type='choice',
+        section='governance',
+        depth='core',
+        choices=['Members elect officials', 'Board with staff', 'Informal committee', 'Other'],
+        summary_key='org_structure',
+        covers=['org_structure'],
+    ),
+    _intake_field(
+        id='board_status',
+        title='Does the organisation have a board or committee?',
+        field_type='choice',
+        section='governance',
+        depth='core',
+        wide=True,
+        choices=['Board or committee', 'A few officials only', 'Not yet'],
+        summary_key='board_status',
+        covers=['board_list'],
+    ),
+    _intake_field(
+        id='leadership_term',
+        title='How long do leaders serve?',
+        field_type='choice',
+        section='governance',
+        depth='detail',
+        choices=['1 year', '2 to 3 years', 'More than 3 years', 'No fixed term'],
+        summary_key='leadership_term',
+        covers=['leadership_rule'],
+    ),
+    _intake_field(
+        id='declaration_status',
+        title='Do leaders sign a declaration?',
+        field_type='choice',
+        section='governance',
+        depth='detail',
+        help='A declaration is a signed statement, such as a conflict-of-interest or registration declaration.',
+        choices=['Yes, leaders sign one', 'Not yet', 'Not sure'],
+        summary_key='declaration_status',
+        covers=['declaration'],
+    ),
+    _intake_field(
+        id='member_count',
+        title='About how many members does the organisation have?',
+        field_type='choice',
+        section='governance',
+        depth='detail',
+        wide=True,
+        choices=['Under 20', '20 to 100', 'More than 100', 'Not sure'],
+        summary_key='member_count',
+        covers=['org_structure'],
+    ),
+    _intake_field(
+        id='org_structure_notes',
+        title='Anything else about how the organisation is organised',
+        field_type='long_text',
+        section='governance',
+        depth='detail',
+        placeholder='For example: members elect a committee, and the committee hires two field officers.',
+        summary_key='org_structure_notes',
+        covers=['org_structure'],
+    ),
+    _intake_field(
+        id='board_list',
+        title='Board or committee members',
+        field_type='long_text',
+        section='governance',
+        depth='detail',
+        help='One person per line: name, then role. A photo of the list is also fine, in the documents section.',
+        placeholder='Amina Otieno, Chairperson',
+        summary_key='board_list',
+        covers=['board_list'],
+    ),
+    _intake_field(
+        id='registered_bank_account',
+        title='Do you have a registered bank account dedicated to CBO programs and activity?',
+        field_type='choice',
+        required=True,
+        section='financial',
+        depth='core',
+        wide=True,
+        help='Choose Yes only if the account belongs to the organisation and is used for its programmes. Do not type the account number.',
+        choices=['Yes', 'No'],
+        summary_key='dedicated_bank_account',
+        covers=['bank_account'],
+    ),
+    _intake_field(
+        id='full_cbo_budget',
+        title='Full CBO budget (past year)',
+        section='financial',
+        depth='core',
+        help='The amount the organisation planned to spend last year, in Kenyan shillings. A rough number is fine.',
+        placeholder='500000',
+        input_mode='decimal',
+        summary_key='full_budget',
+        summary_format='money',
+        covers=['budget'],
+    ),
+    _intake_field(
+        id='funds_handled_last_year',
+        title='Amount the organisation handled last year',
+        section='financial',
+        depth='core',
+        wide=True,
+        help='Add grants, member fees, and other income together. This is the money that actually came in, which can differ from the budget.',
+        placeholder='350000',
+        input_mode='decimal',
+        summary_key='funds_handled_last_year',
+        summary_format='money',
+        covers=['amount'],
+    ),
+    _intake_field(
+        id='funding_history_status',
+        title='Has the organisation received funding from outside its members?',
+        field_type='choice',
+        section='financial',
+        depth='core',
+        wide=True,
+        choices=['Received a grant or donor funds', 'Local support only', 'No outside funding yet'],
+        summary_key='funding_history_status',
+        covers=['funding_history'],
+    ),
+    _intake_field(
+        id='audit_status',
+        title="What is the status of the organisation's accounts?",
+        field_type='choice',
+        section='financial',
+        depth='core',
+        wide=True,
+        help='An audit is a formal check by an independent person. Records only is still useful.',
+        choices=['Audited in the last 2 years', 'Reviewed, but not audited', 'Records only', 'No formal accounts yet'],
+        summary_key='audit_status',
+        covers=['audited_accounts'],
+    ),
+    _intake_field(
+        id='bank_name',
+        title='Financial Institution (Bank) Name',
+        section='financial',
+        depth='detail',
+        summary_key='bank_name',
+        covers=['bank_account'],
+    ),
+    _intake_field(
+        id='account_name',
+        title='Name on the bank account',
+        section='financial',
+        depth='detail',
+        help='The name printed on the account. Do not type the account number.',
+        summary_key='account_name',
+        covers=['bank_account'],
+    ),
+    _intake_field(
+        id='bank_contact_information',
+        title='Financial Institution (Bank) Contact Information',
+        section='financial',
+        depth='detail',
+        wide=True,
+        placeholder='Branch, or a phone number for the branch',
+        summary_key='bank_contact',
+        covers=['bank_account'],
+    ),
+    _intake_field(
+        id='total_cbo_expenses',
+        title='Total CBO expenses (past year)',
+        section='financial',
+        depth='detail',
+        placeholder='400000',
+        input_mode='decimal',
+        summary_key='total_expenses',
+        summary_format='money',
+        covers=['budget'],
+    ),
+    _intake_field(
+        id='expense_distribution',
+        title='Describe how expenses were distributed',
+        field_type='long_text',
+        section='financial',
+        depth='detail',
+        placeholder='For example: seeds 40%, transport 20%, meetings 15%, the rest on tools.',
+        summary_key='expense_distribution',
+        covers=['budget'],
+    ),
+    _intake_field(
+        id='debt_liabilities',
+        title='CBO debt / liabilities',
+        section='financial',
+        depth='detail',
+        placeholder='0',
+        input_mode='decimal',
+        summary_key='debt_liabilities',
+        summary_format='money',
+        covers=['amount'],
+    ),
+    _intake_field(
+        id='cash_reserves',
+        title='Full CBO cash reserves',
+        section='financial',
+        depth='detail',
+        placeholder='50000',
+        input_mode='decimal',
+        summary_key='cash_reserves',
+        summary_format='money',
+        covers=['amount'],
+    ),
+    _intake_field(
+        id='grants_obtained',
+        title='Describe past and present grants obtained (donor, amount, dates, purpose)',
+        field_type='long_text',
+        section='financial',
+        depth='detail',
+        placeholder='2024, County youth fund, KSh 150,000, for a grain store.',
+        summary_key='grants',
+        covers=['funding_history'],
+    ),
+    _intake_field(
+        id='main_county',
+        title='Main county',
+        section='program',
+        depth='core',
+        placeholder='Kakamega',
+        summary_key='main_county',
+        covers=['location'],
+    ),
+    _intake_field(
+        id='cbo_program_locations',
+        title='CBO Program Locations',
+        field_type='long_text',
+        section='program',
+        depth='core',
+        help='List the villages, wards, or sub-counties where you run programmes.',
+        placeholder='Shinyalu ward, Khayega, and the weekly market',
+        summary_key='program_locations',
+        covers=['location'],
+    ),
+    _intake_field(
+        id='problem_statement',
+        title='What problem is the organisation solving?',
+        section='program',
+        depth='core',
+        wide=True,
+        placeholder='Farmers lose crops because there is nowhere to store them.',
+        summary_key='problem_statement',
+        covers=['problem'],
+    ),
+    _intake_field(
+        id='objectives',
+        title='What is the organisation trying to achieve in the next year?',
+        section='program',
+        depth='core',
+        wide=True,
+        placeholder='Train 200 farmers and open one store this year.',
+        summary_key='objectives',
+        covers=['objectives'],
+    ),
+    _intake_field(
+        id='past_projects_status',
+        title='How many projects has the organisation completed?',
+        field_type='choice',
+        section='program',
+        depth='core',
+        wide=True,
+        choices=['None yet', '1 or 2', '3 or more'],
+        summary_key='past_projects_status',
+        covers=['past_projects'],
+    ),
+    _intake_field(
+        id='monitoring_status',
+        title='How does the organisation track its results?',
+        field_type='choice',
+        section='program',
+        depth='core',
+        wide=True,
+        choices=['Written monitoring plan', 'We track a few numbers', 'Not yet'],
+        summary_key='monitoring_status',
+        covers=['monitoring_plan'],
+    ),
+    _intake_field(
+        id='past_projects',
+        title='Past projects and results',
+        field_type='long_text',
+        section='program',
+        depth='detail',
+        placeholder='2023 grain store. 80 farmers used it in the first season.',
+        summary_key='past_projects',
+        covers=['past_projects'],
+    ),
+    _intake_field(
+        id='milestones',
+        title='Describe any milestones achieved in the past three years',
+        field_type='long_text',
+        section='program',
+        depth='detail',
+        summary_key='milestones',
+        covers=['past_projects'],
+    ),
+    _intake_field(
+        id='me_indicators',
+        title='What does the organisation measure?',
+        section='program',
+        depth='detail',
+        wide=True,
+        placeholder='Farmers trained, kilograms stored, groups meeting each month',
+        summary_key='me_indicators',
+        covers=['monitoring_plan'],
+    ),
+    _intake_field(
+        id='additional_tracking_fields',
+        title=ADDITIONAL_TRACKING_FIELDS_TITLE,
+        field_type='long_text',
+        section='program',
+        depth='detail',
+        help='Anything else you track, such as members served or crops sold, so it can be added to the bookkeeping sheet.',
+        summary_key='additional_tracking_fields',
+        summary_format='list',
+        covers=['monitoring_plan'],
+    ),
+    _intake_field(
+        id='anecdotal_story',
+        title=ANECDOTAL_STORY_TITLE,
+        field_type='long_text',
+        section='program',
+        depth='detail',
+        summary_key='anecdotal_story',
+        covers=['past_projects'],
+    ),
+    _intake_field(
+        id='references',
+        title='Please list three references: name, contact information (WhatsApp / email), and relationship with the CBO',
+        field_type='long_text',
+        section='program',
+        depth='detail',
+        help='People outside the organisation who know the work, such as a chief, a partner, or a past donor.',
+        summary_key='references',
+        covers=['contact'],
+    ),
+    _intake_field(
+        id='signature_and_date',
+        title='Signature and Date',
+        required=True,
+        section='signoff',
+        depth='core',
+        wide=True,
+        help="Type your full name and today's date. This confirms the answers are accurate.",
+        placeholder='Amina Otieno, 6 Dec 2026',
+        summary_key='signature_and_date',
+        covers=[],
+    ),
 ]
 
 _INTAKE_UPLOAD_SPECS: list[dict[str, Any]] = [
     {
+        'id': 'registration_certificate',
+        'title': REGISTRATION_UPLOAD_TITLE,
+        'field_type': 'file_upload',
+        'kind': 'registration_document',
+        'group': 'Baseline',
+        'accept': 'image/*,.pdf',
+        'multiple': True,
+        'description': 'A photo or PDF of the registration certificate. Optional.',
+        'covers': ['registration'],
+    },
+    {
+        'id': 'governance_documents',
+        'title': GOVERNANCE_UPLOAD_TITLE,
+        'field_type': 'file_upload',
+        'kind': 'governance_document',
+        'group': 'Governance',
+        'accept': 'image/*,.pdf',
+        'multiple': True,
+        'description': 'Constitution, signed declaration, or board list. A photo of the page is enough.',
+        'covers': ['constitution', 'declaration', 'board_list', 'org_structure'],
+    },
+    {
+        'id': 'audited_accounts',
+        'title': FINANCIAL_STATEMENT_UPLOAD_TITLE,
+        'field_type': 'file_upload',
+        'kind': 'financial_statement',
+        'group': 'Financial',
+        'accept': 'image/*,.pdf',
+        'multiple': True,
+        'description': 'Latest audited accounts, review, budget, or financial statement.',
+        'covers': ['audited_accounts', 'budget'],
+    },
+    {
+        'id': 'monitoring_plan',
+        'title': MONITORING_UPLOAD_TITLE,
+        'field_type': 'file_upload',
+        'kind': 'monitoring_plan',
+        'group': 'Program',
+        'accept': 'image/*,.pdf',
+        'multiple': True,
+        'description': 'A monitoring plan, or one page that shows the numbers you track.',
+        'covers': ['monitoring_plan'],
+    },
+    {
         'id': 'general_cbo_images',
         'title': GENERAL_IMAGE_UPLOAD_TITLE,
         'field_type': 'file_upload',
+        'kind': 'general_image',
+        'group': 'Program',
         'accept': 'image/*',
         'multiple': True,
-        'description': 'Collect photos of the CBO, staff, tools, or activity on the ground.',
+        'description': 'Photos of the organisation, staff, tools, or activity on the ground.',
+        'covers': [],
     },
     {
         'id': 'bookkeeping_document_images',
         'title': BOOKKEEPING_UPLOAD_TITLE,
         'field_type': 'file_upload',
+        'kind': 'bookkeeping_document',
+        'group': 'Financial',
         'accept': 'image/*,.pdf',
         'multiple': True,
-        'description': 'Collect ledger pages, receipts, cashbooks, and other bookkeeping records for digitization.',
+        'description': 'Ledger pages, receipts, and cashbooks. Kumbu reads these into the bookkeeping sheet.',
+        'covers': ['audited_accounts'],
     },
 ]
 
@@ -271,10 +795,63 @@ _INTAKE_QUESTIONS: list[tuple[str, str, bool, list[str]]] = [
 def get_intake_form_schema() -> dict[str, Any]:
     return {
         'title': 'CBO Intake Form',
+        'sections': [dict(section) for section in _INTAKE_SECTIONS],
         'fields': [dict(field_spec) for field_spec in _INTAKE_FIELD_SPECS],
         'upload_fields': [dict(upload_spec) for upload_spec in _INTAKE_UPLOAD_SPECS],
         'guidance_items': [dict(item) for item in _UPLOAD_GUIDANCE_ITEMS],
     }
+
+
+def _normalize_question_title(value: str) -> str:
+    return re.sub(r'[^a-z0-9]+', ' ', str(value or '').lower()).strip()
+
+
+def upload_kind_for_question_title(question_title: str) -> str:
+    """Classify an intake file upload so supporting documents are stored, not parsed as ledgers."""
+    normalized = _normalize_question_title(question_title)
+    for spec in _INTAKE_UPLOAD_SPECS:
+        if _normalize_question_title(spec.get('title') or '') == normalized and normalized:
+            return str(spec.get('kind') or 'other')
+    if 'general' in normalized and 'cbo' in normalized and 'image' in normalized:
+        return 'general_image'
+    if 'bookkeeping' in normalized:
+        return 'bookkeeping_document'
+    if 'registration' in normalized:
+        return 'registration_document'
+    if 'governance' in normalized or 'constitution' in normalized:
+        return 'governance_document'
+    if 'audit' in normalized or 'financial statement' in normalized:
+        return 'financial_statement'
+    if 'monitoring' in normalized:
+        return 'monitoring_plan'
+    return 'other'
+
+
+def _question_item_for_field(field: dict[str, Any]) -> dict[str, Any]:
+    return _make_question_item(
+        str(field.get('title') or ''),
+        str(field.get('question_type') or 'SHORT_ANSWER'),
+        bool(field.get('required')),
+        list(field.get('choices') or []),
+        description=str(field.get('help') or ''),
+    )
+
+
+def _intake_form_create_items() -> list[dict[str, Any]]:
+    sections = {section['id']: section for section in _INTAKE_SECTIONS}
+    items = []
+    started = set()
+    for field in _INTAKE_FIELD_SPECS:
+        section_id = str(field.get('section') or '')
+        section = sections.get(section_id)
+        if section and section_id not in started:
+            started.add(section_id)
+            items.append(_make_text_item(
+                section['title'],
+                section.get('form_description') or section.get('subtitle') or '',
+            ))
+        items.append(_question_item_for_field(field))
+    return items
 
 
 def _default_adc_path() -> str:
@@ -364,6 +941,10 @@ def expected_upload_question_titles() -> dict[str, str]:
     return {
         'general_image': GENERAL_IMAGE_UPLOAD_TITLE,
         'bookkeeping_document': BOOKKEEPING_UPLOAD_TITLE,
+        'registration_document': REGISTRATION_UPLOAD_TITLE,
+        'governance_document': GOVERNANCE_UPLOAD_TITLE,
+        'financial_statement': FINANCIAL_STATEMENT_UPLOAD_TITLE,
+        'monitoring_plan': MONITORING_UPLOAD_TITLE,
     }
 
 
@@ -389,7 +970,7 @@ def _refresh_error_message(context: str, needs_drive_access: bool = False) -> st
     )
 
 
-def _make_question_item(title: str, q_type: str, required: bool, choices: list[str]) -> dict[str, Any]:
+def _make_question_item(title: str, q_type: str, required: bool, choices: list[str], description: str = '') -> dict[str, Any]:
     if q_type == 'SHORT_ANSWER':
         question = {
             'required': required,
@@ -411,10 +992,13 @@ def _make_question_item(title: str, q_type: str, required: bool, choices: list[s
     else:
         question = {'required': required, 'textQuestion': {'paragraph': False}}
 
-    return {
+    item = {
         'title': title,
         'questionItem': {'question': question},
     }
+    if description:
+        item['description'] = description
+    return item
 
 
 def _make_text_item(title: str, description: str) -> dict[str, Any]:
@@ -496,6 +1080,64 @@ def ensure_intake_form_upload_guidance(form_id: str) -> None:
         raise RuntimeError(f'Failed to add upload guidance to Google Form {form_id}: {exc}') from exc
 
 
+def ensure_intake_form_questions(form_id: str) -> None:
+    """Append intake questions that an older Google Form does not have yet.
+
+    Existing questions stay where they are so answers already collected keep
+    their question ids. New questions are added at the end.
+    """
+    try:
+        service = _build_service()
+        form_meta = service.forms().get(formId=form_id).execute()
+    except RefreshError as exc:
+        raise RuntimeError(_refresh_error_message(f'Failed to inspect Google Form {form_id}')) from exc
+    except HttpError as exc:
+        raise RuntimeError(f'Failed to inspect Google Form {form_id}: {exc}') from exc
+
+    existing_titles = {str(item.get('title') or '').strip() for item in (form_meta.get('items') or [])}
+    missing = [
+        field for field in _INTAKE_FIELD_SPECS
+        if str(field.get('title') or '').strip() and str(field.get('title') or '').strip() not in existing_titles
+    ]
+    if not missing:
+        return
+
+    next_index = len(form_meta.get('items') or [])
+    requests_payload = []
+    intro_title = 'More profile details'
+    if intro_title not in existing_titles:
+        requests_payload.append({
+            'createItem': {
+                'item': _make_text_item(
+                    intro_title,
+                    'Optional questions for baseline, governance, financial, and programme facts. '
+                    'Leave a question blank if you do not have the answer yet.',
+                ),
+                'location': {'index': next_index},
+            }
+        })
+        next_index += 1
+
+    for field in missing:
+        requests_payload.append({
+            'createItem': {
+                'item': _question_item_for_field(field),
+                'location': {'index': next_index},
+            }
+        })
+        next_index += 1
+
+    try:
+        service.forms().batchUpdate(
+            formId=form_id,
+            body={'requests': requests_payload},
+        ).execute()
+    except RefreshError as exc:
+        raise RuntimeError(_refresh_error_message(f'Failed to add questions to Google Form {form_id}')) from exc
+    except HttpError as exc:
+        raise RuntimeError(f'Failed to add questions to Google Form {form_id}: {exc}') from exc
+
+
 def create_cbo_intake_form(cbo_name: str) -> dict[str, str]:
     """Create a new CBO intake Google Form.
 
@@ -523,8 +1165,7 @@ def create_cbo_intake_form(cbo_name: str) -> dict[str, str]:
     form_id = created['formId']
 
     requests_payload = []
-    for index, (title, q_type, required, choices) in enumerate(_INTAKE_QUESTIONS):
-        item = _make_question_item(title, q_type, required, choices)
+    for index, item in enumerate(_intake_form_create_items()):
         requests_payload.append({
             'createItem': {
                 'item': item,

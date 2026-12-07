@@ -504,6 +504,14 @@
     elements.form.querySelectorAll('[data-field-id]').forEach(function (field) {
       field.value = String(values && values[field.dataset.fieldId] ? values[field.dataset.fieldId] : '');
     });
+    elements.form.querySelectorAll('details.in-more').forEach(function (details) {
+      const filled = Array.from(details.querySelectorAll('[data-field-id]')).some(function (field) {
+        return String(field.value || '').trim();
+      });
+      if (filled) {
+        details.open = true;
+      }
+    });
   }
 
   function queueCountLabel() {
@@ -730,12 +738,24 @@
 
   function validationErrors(formValues) {
     const errors = [];
+    let firstInvalid = null;
     intakeFields().forEach(function (field) {
       const value = String(formValues[field.id] || '').trim();
       if (field.required && !value) {
         errors.push(String(field.title || field.id || 'This field') + ' is required.');
+        if (!firstInvalid) {
+          firstInvalid = document.getElementById('field-' + field.id);
+        }
       }
     });
+    if (firstInvalid) {
+      const details = firstInvalid.closest('details');
+      if (details) {
+        details.open = true;
+      }
+      firstInvalid.focus();
+      firstInvalid.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
     return errors;
   }
 
