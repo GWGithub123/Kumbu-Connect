@@ -6,7 +6,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{% block title %}Kumbu Connect{% endblock %}</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}?v=20261206s">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}?v=20261208c">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
@@ -39,6 +39,7 @@
             {% if current_user.has_role('cbo') and current_user.cbo_id %}
               <a href="{{ url_for('main.cbo_dashboard') }}"{% if request.endpoint == 'main.cbo_dashboard' %} class="is-current" aria-current="page"{% endif %}>My Profile</a>
               <a href="{{ url_for('main.cbo_grant_feed') }}"{% if request.endpoint in ('main.cbo_grant_feed', 'main.cbo_peer_feed') %} class="is-current" aria-current="page"{% endif %}>Grants</a>
+              <a href="{{ url_for('main.cbo_applications') }}"{% if request.endpoint == 'main.cbo_applications' %} class="is-current" aria-current="page"{% endif %}>Applications</a>
               <a href="{{ url_for('main.cbo_inbox') }}"{% if request.endpoint == 'main.cbo_inbox' %} class="is-current" aria-current="page"{% endif %}>Inbox</a>
               <a href="{{ url_for('main.community_feedback_cbo_detail', cbo_id=current_user.cbo_id) }}"{% if request.endpoint == 'main.community_feedback_cbo_detail' %} class="is-current" aria-current="page"{% endif %}>SMS Activity</a>
             {% endif %}

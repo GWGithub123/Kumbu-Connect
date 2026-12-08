@@ -116,6 +116,7 @@ from .grant_network_service import (
     GrantInputError,
     application_questions,
     build_cbo_grant_feed,
+    list_cbo_applications,
     build_funding_network,
     decide_application,
     draft_grant_application,
@@ -707,7 +708,7 @@ def message_grant_funder(grant_id):
     funder = grant.funder
     if funder is None or not funder.is_funder:
         flash('This funder is not on Kumbu Connect yet. Use the application link instead.', 'info')
-        return redirect(url_for('main.cbo_grant_feed'))
+        return redirect(url_for('main.cbo_dashboard'))
     thread = _get_or_create_contact_thread(cbo, funder)
     note = str(request.form.get('message_body') or '').strip()
     body = note or f'Hello, {cbo.name} would like to apply for "{grant.title}". Our profile is on Kumbu Connect. What should we send you?'
@@ -780,9 +781,8 @@ def cbo_grant_application(grant_id):
         else:
             if submitting:
                 _notify_funder_of_application(application, cbo, grant)
-                flash(f'Your application was sent to {serialize_grant(grant)["funder_name"]}.', 'success')
-            else:
-                flash('Draft saved. You can come back and finish it any time before the deadline.', 'success')
+                return redirect(url_for('main.cbo_grant_application', grant_id=grant.id, sent=1))
+            flash('Draft saved. You can come back and finish it any time before the deadline.', 'success')
             return redirect(url_for('main.cbo_grant_application', grant_id=grant.id))
 
     serialized = serialize_application(application) if application.id else {
@@ -808,7 +808,26 @@ def cbo_grant_application(grant_id):
         application=serialized,
         questions=application_questions(grant),
         funder_on_platform=bool(grant.funder and grant.funder.is_funder),
+        just_sent=request.args.get('sent') == '1' and serialized.get('status') == GrantApplication.STATUS_SUBMITTED,
         draft_seed=_grant_draft_seed(cbo, grant, current_user, autodraft=application.id is None),
+    )
+
+
+@main_bp.route('/cbo-grants/applications')
+@login_required
+def cbo_applications():
+    if not (current_user.has_role('cbo') and current_user.cbo_id):
+        abort(403)
+    cbo = db.session.get(CBO, current_user.cbo_id)
+    if cbo is None:
+        abort(404)
+    applications = list_cbo_applications(cbo)
+    for item in applications:
+        item['url'] = url_for('main.cbo_grant_application', grant_id=item['grant_id'])
+    return render_template(
+        'cbo_applications.html',
+        sent=[item for item in applications if item['status'] != 'draft'],
+        drafts=[item for item in applications if item['status'] == 'draft'],
     )
 
 

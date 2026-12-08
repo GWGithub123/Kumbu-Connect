@@ -44,6 +44,8 @@ SWAHILI_SEED = {
     'My Profile': 'Wasifu Wangu',
     'Peer feed': 'Habari za Wenzako',
     'Grants': 'Ruzuku',
+    'Applications': 'Maombi',
+    'Your applications': 'Maombi yako',
     'Grant calls': 'Miito ya Ruzuku',
     'Grant opportunities': 'Fursa za Ruzuku',
     'SMS Activity': 'Shughuli za SMS',

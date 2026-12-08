@@ -42,10 +42,23 @@
     </aside>
 
     <section class="grant-apply__main">
-      <div class="grant-apply__status grant-apply__status--{{ application.status }}">
-        <span class="grant-apply__status-pill">{{ application.status_label }}</span>
+      {% if just_sent %}
+      <section class="grant-sent">
+        <span class="grant-draft__check" aria-hidden="true"><i class="fas fa-check"></i></span>
+        <p class="grant-draft__kicker">Application sent</p>
+        <h2>Sent to {{ grant.funder_name }}</h2>
+        {% if application.project_title %}<p class="grant-sent__project">{{ application.project_title }}{% if application.amount_label %} · {{ application.amount_label }}{% endif %}</p>{% endif %}
+        <p>{% if funder_on_platform %}{{ grant.funder_name }} can read it in Kumbu Connect. You can open it again any time from Your applications.{% else %}{{ grant.funder_name }} reviews applications outside Kumbu, so a reply may come by phone or email. A copy stays here for you.{% endif %}</p>
+        <div class="grant-sent__actions">
+          <a class="grant-draft__review" href="#grantSentBody">Read what you sent</a>
+          <a class="btn btn-outline" href="{{ url_for('main.cbo_applications') }}">Your applications</a>
+        </div>
+      </section>
+      {% endif %}
+      <div class="grant-apply__status grant-apply__status--{{ application.status }}" id="grantStatus"{% if just_sent %} hidden{% endif %}>
+        <span class="grant-apply__status-pill" id="grantStatusPill">{{ application.status_label }}</span>
         {% if application.status == 'draft' %}
-          <span>{% if not application.id %}We'll draft each answer from your profile. You can edit every line before you send it.{% else %}Your answers save as a draft until you send them.{% endif %}</span>
+          <span id="grantStatusText">{% if not application.id %}We'll draft each answer from your profile. You can edit every line before you send it.{% else %}Your answers save as a draft until you send them.{% endif %}</span>
         {% elif application.status == 'submitted' %}
           <span>Sent {{ application.submitted_label }}. {% if funder_on_platform %}The funder will see it in Kumbu Connect.{% else %}This funder reviews applications outside Kumbu, so replies may come by phone or email.{% endif %}</span>
         {% elif application.status == 'under_review' %}
@@ -64,10 +77,17 @@
       <form method="POST" enctype="multipart/form-data" class="grant-apply__form" id="grantApplyForm">
         {% if not application.id %}
         <div class="grant-draft-start" id="grantDraftStart">
-          <p class="grant-draft__kicker">From your profile</p>
-          <h2 class="grant-draft__title">Draft this application</h2>
-          <p>Read your profile first, then write each section. Nothing is sent until you review it and choose to.</p>
-          <button type="button" class="grant-draft__review" id="grantDraftStartBtn">Initiate AI auto draft</button>
+          <div class="grant-draft-start__copy">
+            <p class="grant-draft__kicker">From your profile</p>
+            <h2 class="grant-draft__title">Draft this application</h2>
+            <p>It reads your profile first, then writes each section in order. Nothing is sent until you review it and choose to.</p>
+            <button type="button" class="grant-draft__review" id="grantDraftStartBtn"><i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i> Initiate AI auto draft</button>
+          </div>
+          <ol class="grant-draft__steps grant-draft-start__steps" aria-label="Sections it will write">
+            <li>The project</li>
+            {% for question in questions %}<li>{{ question.label }}</li>{% endfor %}
+            <li>Contact</li>
+          </ol>
         </div>
         {% endif %}
         <div class="grant-draft" id="grantDraft" hidden>
@@ -98,7 +118,7 @@
             <span id="grantStepLabel">The project</span>
             <div class="grant-wizard__bar" aria-hidden="true"><i id="grantStepBar"></i></div>
           </div>
-          <p class="grant-wizard__note" id="grantDraftNote" hidden>Reviewing your draft. Start here and use Next to check each answer. Change anything that is not right before you send it.</p>
+          <p class="grant-wizard__note" id="grantDraftNote" hidden></p>
 
           <fieldset class="grant-apply__section grant-stage" data-stage-title="The project" data-pull="project">
             <legend>The project</legend>
@@ -166,7 +186,7 @@
       </form>
       <script id="grant-draft-seed" type="application/json">{{ draft_seed | tojson }}</script>
       {% else %}
-      <div class="grant-apply__readonly">
+      <div class="grant-apply__readonly" id="grantSentBody">
         <h2>{{ application.project_title }}</h2>
         {% if application.amount_label %}<p class="grant-apply__ask">Asking for <strong>{{ application.amount_label }}</strong></p>{% endif %}
         {% for item in application.qa %}
@@ -212,6 +232,10 @@
   const writing = document.getElementById('grantDraftWriting');
   const seedNode = document.getElementById('grant-draft-seed');
   const seed = seedNode ? JSON.parse(seedNode.textContent || '{}') : {};
+  const statusBox = document.getElementById('grantStatus');
+  const statusPill = document.getElementById('grantStatusPill');
+  const statusText = document.getElementById('grantStatusText');
+  const meter = document.querySelector('.grant-draft__meter i');
   let index = 0;
   let dirty = false;
   let filling = false;
@@ -244,7 +268,11 @@
     const title = form.project_title.value.trim();
     const amount = form.amount_requested.value.trim();
     rows.push(['Project', title || '—']);
-    rows.push(['Amount requested', amount ? `${amount} {{ grant.currency }}` : '—']);
+    const amountNumber = Number(amount.replace(/[^0-9.]/g, ''));
+    const amountLabel = amount && Number.isFinite(amountNumber)
+      ? `{{ grant.currency }} ${amountNumber.toLocaleString('en-US', { maximumFractionDigits: 0 })}`
+      : amount;
+    rows.push(['Amount requested', amountLabel || '—']);
     form.querySelectorAll('textarea[data-fill]').forEach(area => {
       const legend = area.closest('fieldset')?.querySelector('legend')?.textContent || 'Answer';
       rows.push([legend, area.value.trim() || '—']);
@@ -296,9 +324,21 @@
     return new Promise(resolve => window.setTimeout(resolve, ms));
   }
 
+  function setStatus(phase, pill, text) {
+    if (!statusBox || !statusPill) return;
+    statusBox.dataset.phase = phase;
+    statusPill.textContent = pill;
+    if (statusText) statusText.textContent = text;
+  }
+
+  function setMeter(done, total) {
+    if (meter) meter.style.width = `${total ? Math.round((done / total) * 100) : 0}%`;
+  }
+
   async function typeInto(field, value) {
     const text = value == null ? '' : String(value);
     field.value = '';
+    field.classList.add('is-typing');
     const step = Math.max(1, Math.ceil(text.length / 28));
     for (let cursor = 0; cursor < text.length; cursor += step) {
       if (!filling) {
@@ -310,6 +350,7 @@
       await sleep(52);
     }
     field.value = text;
+    field.classList.remove('is-typing');
     if (field.tagName === 'TEXTAREA') fit(field);
   }
 
@@ -333,6 +374,9 @@
     filling = true;
     dirty = false;
     if (startPanel) startPanel.hidden = true;
+    note.hidden = true;
+    setStatus('drafting', 'Drafting', 'Reading your profile and writing each section. You can edit everything after.');
+    setMeter(0, 1);
     overlay.classList.remove('is-done');
     overlay.hidden = false;
     document.getElementById('grantDraftDone').hidden = true;
@@ -392,6 +436,7 @@
       if (!filling) break;
       stepItems[stepIndex].classList.remove('is-active');
       stepItems[stepIndex].classList.add('is-done');
+      setMeter(stepIndex + 1, stepItems.length);
       await sleep(280);
     }
     if (filling && drafted == null) drafted = await request;
@@ -422,6 +467,7 @@
     wizard.classList.remove('is-checklist');
     wizard.classList.add('is-drafting');
     overlay.hidden = true;
+    if (filling) setStatus('drafting', 'Filling in', 'Typing each answer into the application.');
     let lastStage = -1;
     for (const field of fields) {
       if (!filling) break;
@@ -442,6 +488,7 @@
     });
     if (finished) {
       wizard.classList.remove('is-drafting');
+      setStatus('ready', 'Ready to review', 'Every section is filled in. Nothing has been sent.');
       show(stages.length - 1);
       overlay.classList.add('is-done');
       overlay.hidden = false;
@@ -456,7 +503,8 @@
     overlay.hidden = true;
     wizard.classList.remove('is-drafting');
     wizard.classList.remove('is-checklist');
-    note.textContent = 'Reviewing your draft. Start here and use Next to check each answer. Change anything that is not right before you send it.';
+    setStatus('reviewing', 'Reviewing', 'Your answers save as a draft until you send them.');
+    note.innerHTML = '<i class="fas fa-circle-check" aria-hidden="true"></i><span>Start here and use Next to check each answer. Change anything that is not right before you send it.</span>';
     note.classList.add('is-reviewing');
     note.hidden = false;
     show(0);

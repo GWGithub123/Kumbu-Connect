@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Your applications — Kumbu Connect{% endblock %}
+
+{% macro application_card(item) %}
+<article class="grant-card grant-card--lean application-card">
+  <header class="grant-card__top">
+    <span class="grant-card__avatar" aria-hidden="true">{{ item.funder_initials }}</span>
+    <div class="grant-card__identity">
+      <span class="grant-card__funder" translate="no">{{ item.funder_name }}</span>
+      <h2 class="grant-card__title"><a href="{{ item.url }}">{{ item.grant_title }}</a></h2>
+    </div>
+    <span class="grant-apply__status-pill grant-apply__status-pill--{{ item.status }}">{{ item.status_label }}</span>
+  </header>
+  {% if item.project_title %}
+  <p class="application-card__project">{{ item.project_title }}{% if item.amount_label %} · {{ item.amount_label }}{% endif %}</p>
+  {% elif item.amount_label %}
+  <p class="application-card__project">{{ item.amount_label }}</p>
+  {% endif %}
+  <p class="grant-card__meta">
+    {% if item.submitted_label %}Sent {{ item.submitted_label }}{% elif item.updated_label %}Last edited {{ item.updated_label }}{% else %}Not sent yet{% endif %}
+  </p>
+  <div class="grant-card__actions">
+    <a class="grant-card__apply{% if item.status != 'draft' %} grant-card__apply--done{% endif %}" href="{{ item.url }}">
+      <span>{% if item.status == 'draft' %}Continue{% else %}View application{% endif %}</span>
+    </a>
+  </div>
+</article>
+{% endmacro %}
+
+{% block content %}
+<div class="container container--browse applications-page">
+  <a class="grant-apply__back" href="{{ url_for('main.cbo_grant_feed') }}"><i class="fas fa-arrow-left" aria-hidden="true"></i> All grants</a>
+  <div class="marketplace-header">
+    <h1 class="with-tip"><i class="fas fa-folder-open"></i> Your applications</h1>
+    <p>Everything you have sent, and drafts you have not sent yet.</p>
+  </div>
+
+  {% if not sent and not drafts %}
+  <div class="applications-empty">
+    <i class="fas fa-paper-plane" aria-hidden="true"></i>
+    <p>You have not started an application yet. Open a grant call and choose Apply.</p>
+    <a class="btn btn-primary" href="{{ url_for('main.cbo_grant_feed') }}">See grant calls</a>
+  </div>
+  {% endif %}
+
+  {% if sent %}
+  <section class="applications-lane">
+    <h2>Sent</h2>
+    <div class="applications-list">
+      {% for item in sent %}{{ application_card(item) }}{% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  {% if drafts %}
+  <section class="applications-lane">
+    <h2>Still drafting</h2>
+    <div class="applications-list">
+      {% for item in drafts %}{{ application_card(item) }}{% endfor %}
+    </div>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

@@ -682,6 +682,33 @@ def serialize_application(application: GrantApplication) -> dict:
     }
 
 
+def list_cbo_applications(cbo: CBO) -> list[dict]:
+    applications = (
+        GrantApplication.query.filter_by(cbo_id=cbo.id)
+        .order_by(
+            GrantApplication.submitted_at.is_(None),
+            GrantApplication.submitted_at.desc(),
+            GrantApplication.updated_at.desc(),
+        )
+        .all()
+    )
+    rows = []
+    for application in applications:
+        grant = application.grant_opportunity
+        if grant is None:
+            continue
+        item = serialize_application(application)
+        funder_name = funder_display_name(grant.funder, grant.funder_name)
+        item.update(
+            grant_id=grant.id,
+            grant_title=grant.title,
+            funder_name=funder_name,
+            funder_initials=initials_for(funder_name),
+        )
+        rows.append(item)
+    return rows
+
+
 def application_statuses_for(cbo: CBO) -> dict[int, dict]:
     return {
         application.grant_opportunity_id: {

@@ -48,8 +48,9 @@
 
 {% block content %}
 <div class="container container--browse peer-feed-page">
-  <div class="marketplace-header">
+  <div class="marketplace-header grant-page-header">
     <h1 class="with-tip"><i class="fas fa-hand-holding-usd"></i> Funding opportunities {{ info_tip('The map shows peer organisations. Open the funding web to see grant calls, and who has funded whom.', align='start') }}</h1>
+    <a class="grant-page-header__link" href="{{ url_for('main.cbo_applications') }}"><i class="fas fa-folder-open" aria-hidden="true"></i> Your applications</a>
   </div>
   <section class="marketplace-map-card marketplace-map-card--split peer-feed-board grant-board">
     <div class="marketplace-map-stage grant-map-stage{% if initial_stage == 'web' %} is-web{% endif %}" id="grantMapStage">
