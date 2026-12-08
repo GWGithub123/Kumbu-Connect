@@ -350,7 +350,7 @@ def _claim_candidate_state(email: str, auto_sync: bool = True) -> dict:
 
 def _default_redirect_target(user: User) -> str:
     if _active_role_for_user(user) == 'cbo' and user.cbo_id:
-        return url_for('main.cbo_dashboard')
+        return url_for('main.cbo_grant_feed')
     return url_for('main.marketplace')
 
 

@@ -233,11 +233,11 @@ def index():
         return redirect(url_for('main.developer_sms_activity'))
     if current_user.is_authenticated:
         if _active_portal_role() == 'cbo' and getattr(current_user, 'cbo_id', None):
-            return redirect(url_for('main.cbo_dashboard'))
+            return redirect(url_for('main.cbo_grant_feed'))
         if _user_has_funder_role(current_user):
             return redirect(url_for('main.marketplace'))
         if _user_has_cbo_role(current_user):
-            return redirect(url_for('main.cbo_dashboard'))
+            return redirect(url_for('main.cbo_grant_feed'))
     return render_template('landing.html')
 
 
@@ -708,7 +708,7 @@ def message_grant_funder(grant_id):
     funder = grant.funder
     if funder is None or not funder.is_funder:
         flash('This funder is not on Kumbu Connect yet. Use the application link instead.', 'info')
-        return redirect(url_for('main.cbo_dashboard'))
+        return redirect(url_for('main.cbo_grant_feed'))
     thread = _get_or_create_contact_thread(cbo, funder)
     note = str(request.form.get('message_body') or '').strip()
     body = note or f'Hello, {cbo.name} would like to apply for "{grant.title}". Our profile is on Kumbu Connect. What should we send you?'

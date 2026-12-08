@@ -21,7 +21,7 @@
   <!-- ── Navbar ─────────────────────────────────────────────── -->
   <nav class="navbar">
     <div class="nav-inner">
-      <a href="{{ url_for('main.index') }}" class="nav-brand">
+      <a href="{% if current_user.is_authenticated and current_user.has_role('cbo') and current_user.cbo_id and not has_developer_access %}{{ url_for('main.cbo_grant_feed') }}{% else %}{{ url_for('main.index') }}{% endif %}" class="nav-brand">
         {{ brand_logo('nav') }}
       </a>
       <div class="nav-links">
