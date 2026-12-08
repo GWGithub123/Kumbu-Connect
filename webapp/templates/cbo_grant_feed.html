@@ -21,8 +21,8 @@
   <p class="grant-card__award"><span>Award</span>{{ grant.amount_label }}</p>
   {% endif %}
   <p class="grant-card__meta">
-    <span class="{{ 'grant-card__deadline--soon' if grant.closing_soon else '' }}">{{ grant.deadline_label }}</span>
-    · {{ grant.region_label }}
+    <span class="grant-card__deadline {{ 'grant-card__deadline--soon' if grant.closing_soon else '' }}">{{ grant.deadline_label }}</span>
+    <span class="grant-card__region">{{ grant.region_label }}</span>
   </p>
   {% if grant.summary %}
   <p class="grant-card__blurb">{{ grant.summary }}</p>
@@ -40,8 +40,8 @@
       {% elif app_status == 'draft' %}<span>Continue</span>
       {% else %}<span>View application</span>{% endif %}
     </a>
-    <button type="button" data-grant-more="{{ grant.id }}">Learn more</button>
-    <button type="button" data-network-focus="{{ grant.funder_key }}">See their network</button>
+    <button type="button" class="grant-card__more" data-grant-more="{{ grant.id }}"><i class="fas fa-circle-info" aria-hidden="true"></i> Learn more</button>
+    <button type="button" class="grant-card__network" data-network-focus="{{ grant.funder_key }}"><i class="fas fa-diagram-project" aria-hidden="true"></i> See their network</button>
   </div>
 </article>
 {% endmacro %}
@@ -201,7 +201,7 @@
 
 {% block scripts %}
 <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
-<script src="{{ url_for('static', filename='js/funding_network.js') }}?v=20261207c"></script>
+<script src="{{ url_for('static', filename='js/funding_network.js') }}?v=20261208f"></script>
 <script>
 (function () {
   const dataNode = document.getElementById('grant-network-data');

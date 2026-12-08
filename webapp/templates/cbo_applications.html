@@ -1,62 +1,107 @@
 {% extends "base.html" %}
 {% block title %}Your applications — Kumbu Connect{% endblock %}
 
-{% macro application_card(item) %}
-<article class="grant-card grant-card--lean application-card">
-  <header class="grant-card__top">
-    <span class="grant-card__avatar" aria-hidden="true">{{ item.funder_initials }}</span>
-    <div class="grant-card__identity">
-      <span class="grant-card__funder" translate="no">{{ item.funder_name }}</span>
-      <h2 class="grant-card__title"><a href="{{ item.url }}">{{ item.grant_title }}</a></h2>
-    </div>
-    <span class="grant-apply__status-pill grant-apply__status-pill--{{ item.status }}">{{ item.status_label }}</span>
-  </header>
-  {% if item.project_title %}
-  <p class="application-card__project">{{ item.project_title }}{% if item.amount_label %} · {{ item.amount_label }}{% endif %}</p>
-  {% elif item.amount_label %}
-  <p class="application-card__project">{{ item.amount_label }}</p>
-  {% endif %}
-  <p class="grant-card__meta">
-    {% if item.submitted_label %}Sent {{ item.submitted_label }}{% elif item.updated_label %}Last edited {{ item.updated_label }}{% else %}Not sent yet{% endif %}
-  </p>
-  <div class="grant-card__actions">
-    <a class="grant-card__apply{% if item.status != 'draft' %} grant-card__apply--done{% endif %}" href="{{ item.url }}">
-      <span>{% if item.status == 'draft' %}Continue{% else %}View application{% endif %}</span>
-    </a>
+{% macro sent_tracker(item) %}
+{% set steps = [('draft', 'Written'), ('submitted', 'Sent'), ('under_review', 'Under review'), ('decision', 'Decision')] %}
+{% set reached = {'submitted': 2, 'under_review': 3, 'awarded': 4, 'declined': 4}.get(item.status, 1) %}
+<ol class="app-track{% if item.status == 'awarded' %} is-awarded{% elif item.status == 'declined' %} is-declined{% endif %}" aria-label="Application progress">
+  {% for key, label in steps %}
+  <li class="app-track__step{% if loop.index <= reached %} is-done{% endif %}{% if loop.index == reached %} is-current{% endif %}">
+    <span class="app-track__dot" aria-hidden="true"></span>
+    <span class="app-track__label">{% if key == 'decision' and item.status == 'awarded' %}Awarded{% elif key == 'decision' and item.status == 'declined' %}Not selected{% else %}{{ label }}{% endif %}</span>
+  </li>
+  {% endfor %}
+</ol>
+{% endmacro %}
+
+{% macro application_row(item) %}
+<article class="app-row app-row--{{ item.status }}">
+  <span class="grant-card__avatar app-row__avatar" aria-hidden="true">{{ item.funder_initials }}</span>
+  <div class="app-row__main">
+    <span class="app-row__funder" translate="no">{{ item.funder_name }}</span>
+    <h3 class="app-row__title"><a href="{{ item.url }}">{{ item.grant_title }}</a></h3>
+    {% if item.project_title or item.amount_label %}
+    <p class="app-row__project">{{ item.project_title }}{% if item.project_title and item.amount_label %} · {% endif %}{% if item.amount_label %}<strong>{{ item.amount_label }}</strong>{% endif %}</p>
+    {% endif %}
   </div>
+  <div class="app-row__progress">
+    {% if item.status == 'draft' %}
+      {% set pct = ((item.answered_count / item.question_count) * 100) | round | int if item.question_count else 0 %}
+      <div class="app-meter" role="img" aria-label="{{ item.answered_count }} of {{ item.question_count }} answers written">
+        <span class="app-meter__fill" style="width: {{ pct }}%"></span>
+      </div>
+      <p class="app-row__note">{% if item.question_count and item.answered_count >= item.question_count %}All answers written · ready to send{% else %}{{ item.answered_count }} of {{ item.question_count }} answers written{% endif %}</p>
+      <p class="app-row__note{% if item.closing_soon %} is-urgent{% endif %}{% if not item.grant_open %} is-closed{% endif %}"><i class="far fa-clock" aria-hidden="true"></i> {{ item.deadline_label }}</p>
+    {% else %}
+      {{ sent_tracker(item) }}
+      <p class="app-row__note">Sent {{ item.submitted_label }}</p>
+    {% endif %}
+  </div>
+  <div class="app-row__action">
+    {% if item.status == 'draft' %}
+      {% if item.grant_open %}
+      <a class="grant-card__apply" href="{{ item.url }}"><i class="fas fa-pen" aria-hidden="true"></i> Continue</a>
+      {% else %}
+      <a class="grant-card__more" href="{{ item.url }}">Open draft</a>
+      {% endif %}
+    {% else %}
+      <a class="grant-card__more" href="{{ item.url }}"><i class="far fa-file-lines" aria-hidden="true"></i> View</a>
+    {% endif %}
+  </div>
+  {% if item.funder_note and item.status != 'draft' %}
+  <p class="app-row__funder-note"><i class="fas fa-comment-dots" aria-hidden="true"></i> <span><strong>Note from {{ item.funder_name }}:</strong> {{ item.funder_note }}</span></p>
+  {% endif %}
 </article>
 {% endmacro %}
 
 {% block content %}
+{% set awarded = sent | selectattr('status', 'equalto', 'awarded') | list %}
 <div class="container container--browse applications-page">
-  <a class="grant-apply__back" href="{{ url_for('main.cbo_grant_feed') }}"><i class="fas fa-arrow-left" aria-hidden="true"></i> All grants</a>
-  <div class="marketplace-header">
-    <h1 class="with-tip"><i class="fas fa-folder-open"></i> Your applications</h1>
-    <p>Everything you have sent, and drafts you have not sent yet.</p>
-  </div>
+  <header class="applications-head">
+    <div>
+      <p class="applications-head__kicker">Applications</p>
+      <h1>Your applications</h1>
+      <p class="applications-head__lede">Track what you sent and pick up drafts where you left off.</p>
+    </div>
+    <div class="applications-head__side">
+      <dl class="applications-stats">
+        <div><dt>Sent</dt><dd>{{ sent | length }}</dd></div>
+        <div><dt>Drafting</dt><dd>{{ drafts | length }}</dd></div>
+        <div class="is-awarded"><dt>Awarded</dt><dd>{{ awarded | length }}</dd></div>
+      </dl>
+      <a class="grant-card__apply" href="{{ url_for('main.cbo_grant_feed') }}"><i class="fas fa-magnifying-glass" aria-hidden="true"></i> Find grants</a>
+    </div>
+  </header>
 
   {% if not sent and not drafts %}
   <div class="applications-empty">
     <i class="fas fa-paper-plane" aria-hidden="true"></i>
-    <p>You have not started an application yet. Open a grant call and choose Apply.</p>
-    <a class="btn btn-primary" href="{{ url_for('main.cbo_grant_feed') }}">See grant calls</a>
+    <h2>No applications yet</h2>
+    <p>Open a grant call and choose Apply. Kumbu drafts it from your profile, and you can send it from here.</p>
+    <a class="grant-card__apply" href="{{ url_for('main.cbo_grant_feed') }}">See grant calls</a>
   </div>
   {% endif %}
 
-  {% if sent %}
-  <section class="applications-lane">
-    <h2>Sent</h2>
-    <div class="applications-list">
-      {% for item in sent %}{{ application_card(item) }}{% endfor %}
+  {% if drafts %}
+  <section class="applications-lane" aria-labelledby="lane-drafts">
+    <header class="applications-lane__head">
+      <h2 id="lane-drafts">Still drafting</h2>
+      <span>{{ drafts | length }}</span>
+    </header>
+    <div class="applications-lane__rows">
+      {% for item in drafts %}{{ application_row(item) }}{% endfor %}
     </div>
   </section>
   {% endif %}
 
-  {% if drafts %}
-  <section class="applications-lane">
-    <h2>Still drafting</h2>
-    <div class="applications-list">
-      {% for item in drafts %}{{ application_card(item) }}{% endfor %}
+  {% if sent %}
+  <section class="applications-lane" aria-labelledby="lane-sent">
+    <header class="applications-lane__head">
+      <h2 id="lane-sent">Sent</h2>
+      <span>{{ sent | length }}</span>
+    </header>
+    <div class="applications-lane__rows">
+      {% for item in sent %}{{ application_row(item) }}{% endfor %}
     </div>
   </section>
   {% endif %}

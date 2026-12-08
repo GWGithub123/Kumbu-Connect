@@ -537,7 +537,7 @@ def interpret_marketplace_query(query: str, funder_context: dict | None = None) 
     del funder_context
 
     try:
-        client = genai.Client(api_key=api_key)
+        client = genai.Client(api_key=api_key, http_options=_search_http_options())
         response = client.models.generate_content(
             model='gemini-3.8-flash',
             contents=[
@@ -705,7 +705,7 @@ def rank_marketplace_candidates(query: str, candidates: list[dict], search_plan:
         return local_ranking
 
     try:
-        client = genai.Client(api_key=api_key)
+        client = genai.Client(api_key=api_key, http_options=_search_http_options())
         response = client.models.generate_content(
             model='gemini-3.8-flash',
             contents=[
@@ -753,6 +753,136 @@ def rank_marketplace_candidates(query: str, candidates: list[dict], search_plan:
     except Exception as exc:
         current_app.logger.warning('Gemini marketplace ranking failed: %s', exc)
         return local_ranking
+
+
+MATCH_REASON_SOURCES = {
+    'focus_areas': 'Focus areas',
+    'tagline': 'Their description',
+    'summary': 'Profile summary',
+    'flagship_project': 'Flagship project',
+    'success_story': 'Success story',
+    'impact': 'Recorded impact',
+    'location': 'Location',
+    'feedback': 'Community feedback',
+    'financials': 'Financial records',
+    'founded': 'Founding year',
+}
+
+MATCH_REASONS_PROMPT = """You explain why community organisations surfaced for a funder's search on Kumbu Connect.
+
+For each candidate you get a slug, a name, and a "facts" object. Each fact key is a source label.
+
+Return ONLY JSON:
+{"results": [{"slug": "...", "fit": "strong|elsewhere|partial", "reasons": [{"text": "...", "source": "<fact key>"}], "missing": "..."}]}
+
+Rules:
+- fit is "strong" when the organisation does the searched work in the searched place (or no place was asked for).
+  "elsewhere" when it does the searched work but in a different place than the one asked for.
+  "partial" when it only matches part of the request.
+- Give 2 or 3 reasons per candidate. Each reason is one plain sentence under 22 words, addressed to the funder.
+- Every reason must restate something that is actually in the named fact. Never invent numbers, places, programs, or people.
+- Say what they do, where, and for whom, using the organisation's own details. No praise words like "impressive" or "strong".
+- "missing" is one short sentence naming the most important part of the search the facts do not show, or "" if nothing is missing.
+"""
+
+
+def _search_http_options() -> types.HttpOptions:
+    return types.HttpOptions(timeout=25000, client_args={'trust_env': False, 'proxy': None})
+
+
+def _clip_sentence(text, limit: int = 180) -> str:
+    cleaned = ' '.join(str(text or '').split()).strip()
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[:limit].rsplit(' ', 1)[0].rstrip('.,;:') + '…'
+
+
+def _local_match_reasons(query: str, candidate: dict, ai_score: int) -> dict:
+    facts = candidate.get('facts') or {}
+    filler = {'with', 'that', 'from', 'their', 'have', 'kenya', 'projects', 'project', 'organisations', 'organizations', 'groups', 'working', 'community'}
+    terms = [term for term in re.findall(r'[a-z]{4,}', (query or '').lower()) if term not in filler]
+    places = [place.lower() for place in re.findall(r'\b(?:in|around|near)\s+([A-Z][a-z]{2,})', query or '')]
+    location = str(facts.get('location') or '')
+    in_place = bool(places) and any(place in location.lower() for place in places)
+    topic_terms = [term for term in terms if term not in places]
+    reasons = []
+    for key in ('focus_areas', 'tagline', 'flagship_project', 'impact', 'summary'):
+        text = str(facts.get(key) or '')
+        if text and (not topic_terms or any(term in text.lower() for term in topic_terms)):
+            reasons.append({'text': _clip_sentence(text, 150), 'source': key})
+        if len(reasons) >= 2:
+            break
+    topic_hit = bool(reasons) and bool(topic_terms)
+    if location and (in_place or not places) and len(reasons) < 3:
+        reasons.append({'text': f"Based in {_clip_sentence(location, 90)}.", 'source': 'location'})
+    if not reasons and facts.get('tagline'):
+        reasons.append({'text': _clip_sentence(facts['tagline'], 150), 'source': 'tagline'})
+    missing = f"Not based in {places[0].title()}." if places and not in_place else ''
+    if missing and topic_hit:
+        fit = 'elsewhere'
+    elif ai_score >= 70 or (topic_hit and in_place):
+        fit = 'strong'
+    else:
+        fit = 'partial'
+    return {
+        'fit': fit,
+        'reasons': reasons[:3],
+        'missing': missing,
+    }
+
+
+def write_marketplace_match_reasons(query: str, candidates: list[dict]) -> dict:
+    """Plain, sourced reasons for each top search result, keyed by slug."""
+    results = {
+        candidate['slug']: _local_match_reasons(query, candidate, int(candidate.get('ai_score') or 0))
+        for candidate in candidates if candidate.get('slug')
+    }
+    api_key = current_app.config.get('GEMINI_API_KEY')
+    if not api_key or not candidates:
+        return results
+    try:
+        client = genai.Client(api_key=api_key, http_options=_search_http_options())
+        response = client.models.generate_content(
+            model='gemini-3.8-flash',
+            contents=[
+                MATCH_REASONS_PROMPT,
+                json.dumps({
+                    'search': query,
+                    'candidates': [
+                        {'slug': item['slug'], 'name': item.get('name', ''), 'facts': item.get('facts') or {}}
+                        for item in candidates
+                    ],
+                }, default=str),
+            ],
+            config=types.GenerateContentConfig(temperature=0.2, response_mime_type='application/json'),
+        )
+        parsed = _parse_json_response(response.text)
+    except Exception as exc:
+        current_app.logger.warning('Gemini match reasons failed: %s', exc)
+        return results
+    facts_by_slug = {item['slug']: (item.get('facts') or {}) for item in candidates}
+    for row in (parsed.get('results') or []) if isinstance(parsed, dict) else []:
+        slug = row.get('slug') if isinstance(row, dict) else None
+        if slug not in facts_by_slug:
+            continue
+        facts = facts_by_slug[slug]
+        reasons = []
+        for reason in row.get('reasons') or []:
+            if not isinstance(reason, dict):
+                continue
+            source = str(reason.get('source') or '').strip()
+            text = _clip_sentence(reason.get('text'), 180)
+            if text and source in facts and source in MATCH_REASON_SOURCES:
+                reasons.append({'text': text, 'source': source})
+        if not reasons:
+            continue
+        fit = str(row.get('fit') or '').strip().lower()
+        results[slug] = {
+            'fit': fit if fit in {'strong', 'elsewhere', 'partial'} else results[slug]['fit'],
+            'reasons': reasons[:3],
+            'missing': _clip_sentence(row.get('missing'), 140),
+        }
+    return results
 
 
 def _normalize_string_list(values, limit: int) -> list[str]:

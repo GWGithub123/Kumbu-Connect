@@ -234,7 +234,7 @@
       }
 
       function claim(box, ignoreId) {
-        if (box.r < 8 || box.l > width - 8 || box.b < 8 || box.t > height - 46) return false;
+        if (box.l < 4 || box.r > width - 4 || box.t < 4 || box.b > height - 46) return false;
         if (placed.some(other => boxesOverlap(box, other, 8))) return false;
         if (circles.some(circle => circle.id !== ignoreId && boxesOverlap(box, circle, 2))) return false;
         placed.push(box);
@@ -262,7 +262,7 @@
           wide,
           tall,
           priority: (node.id === pinned ? 0 : 10) + Math.hypot(point.x - width / 2, point.y - height / 2) / 40 + (zoomed && node.type === 'funder' ? 12 : 0),
-          eligible: !d3.select(this).classed('is-dim') && (node.type === 'funder' ? (!zoomed || inFocus(point.x, point.y) || node.id === pinned) : (showNames && (orgsAtRest || inFocus(point.x, point.y) || node.id === pinned))),
+          eligible: !node.aside && !d3.select(this).classed('is-dim') && (node.type === 'funder' ? (!zoomed || inFocus(point.x, point.y) || node.id === pinned) : (showNames && (orgsAtRest || inFocus(point.x, point.y) || node.id === pinned))),
         });
       });
       nodeLabels.sort((a, b) => a.priority - b.priority);
@@ -281,10 +281,13 @@
         const shifts = (zoomed ? [[0, 0], [0, -36], [0, 22], [40, 0], [-40, 0]] : [[0, 0]])
           .map(([dx, dy]) => [dx * labelGrow, dy * labelGrow]);
         let placedShift = null;
-        shifts.some(([dx, dy]) => {
+        shifts.some(([shiftX, dy]) => {
+          const half = item.wide / 2;
+          const x = item.point.x + shiftX;
+          const dx = shiftX + Math.max(8 - (x - half), Math.min(0, width - 8 - (x + half)));
           const box = {
-            l: item.point.x - item.wide / 2 + dx,
-            r: item.point.x + item.wide / 2 + dx,
+            l: item.point.x - half + dx,
+            r: item.point.x + half + dx,
             t: item.point.y - item.tall + dy,
             b: item.point.y + 4 + dy,
           };
@@ -367,7 +370,11 @@
         }
       } else {
         if (node.place) lines.push(escapeHtml(node.place));
-        lines.push(`${node.connections} funder${node.connections === 1 ? '' : 's'}${node.total_label ? ` · ${escapeHtml(node.total_label)} received` : ''}`);
+        if (node.aside) {
+          lines.push('No funding recorded yet, so you sit beside the web');
+        } else {
+          lines.push(`${node.connections} funder${node.connections === 1 ? '' : 's'}${node.total_label ? ` · ${escapeHtml(node.total_label)} received` : ''}`);
+        }
         if (node.is_peer) lines.push('Shares a funder with you');
         if (node.is_grantee) lines.push('You have funded them');
         if (!node.is_self && options.cboClickHint) lines.push(options.cboClickHint);
@@ -497,29 +504,72 @@
         funder.x = cx + spread * Math.cos(funder.seed);
         funder.y = cy + spread * Math.sin(funder.seed);
       });
-      nodes.filter(node => node.type === 'cbo').forEach((cbo, index) => {
+      const unfunded = nodes.filter(node => node.is_self && !currentLinks.some(link => !link.potential && (link.source === node || link.target === node)));
+      const parked = new Set(unfunded);
+      const layoutNodes = nodes.filter(node => !parked.has(node));
+      layoutNodes.filter(node => node.type === 'cbo').forEach((cbo, index) => {
         const angle = funderAngleMean(cbo, 'seed') + ((index % 7) - 3) * 0.06;
         const depth = spread * (0.75 + 0.1 * (index % 3));
         cbo.x = cx + depth * Math.cos(angle);
         cbo.y = cy + depth * Math.sin(angle);
       });
 
-      const realLinks = currentLinks.filter(link => !link.potential);
+      const realLinks = currentLinks.filter(link => !link.potential && !parked.has(link.source) && !parked.has(link.target));
       const linkGap = options.linkGap ?? 34;
-      const funderCharge = options.funderCharge ?? -900;
+      const crowd = Math.max(1, Math.sqrt(layoutNodes.length / 24));
+      const funderCharge = (options.funderCharge ?? -900) * crowd;
       const funderGap = options.funderGap ?? 30;
-      d3.forceSimulation(nodes)
+      const aspect = Math.max(0.6, Math.min(2.4, width / Math.max(1, height)));
+      const fundersOf = new Map();
+      realLinks.forEach(link => {
+        if (link.source.type !== 'funder') return;
+        if (!fundersOf.has(link.target)) fundersOf.set(link.target, []);
+        fundersOf.get(link.target).push(link.source);
+      });
+      const leaves = [...fundersOf.entries()]
+        .filter(([cbo, funders]) => funders.length === 1 && !cbo.is_self)
+        .map(([cbo, funders]) => ({ cbo, funder: funders[0] }));
+
+      function petals(alpha) {
+        let mx = 0;
+        let my = 0;
+        funders.forEach(funder => { mx += funder.x; my += funder.y; });
+        mx /= Math.max(1, funders.length);
+        my /= Math.max(1, funders.length);
+        leaves.forEach(({ cbo, funder }) => {
+          const dx = (funder.x - mx) * aspect ** -0.5;
+          const dy = (funder.y - my) * aspect ** 0.5;
+          const len = Math.hypot(dx, dy) || 1;
+          const reach = radius(funder) + linkGap + radius(cbo) + 14;
+          const tx = funder.x + (dx / len) * reach;
+          const ty = funder.y + (dy / len) * reach;
+          cbo.vx += (tx - cbo.x) * 0.16 * alpha;
+          cbo.vy += (ty - cbo.y) * 0.16 * alpha;
+        });
+      }
+
+      d3.forceSimulation(layoutNodes)
         .force('link', d3.forceLink(realLinks)
           .distance(link => radius(link.source) + linkGap)
           .strength(link => 0.8 / Math.max(1, link.target.connections || 1)))
-        .force('charge', d3.forceManyBody().strength(node => node.type === 'funder' ? funderCharge : -45))
-        .force('collide', d3.forceCollide(node => radius(node) + (node.type === 'funder' ? funderGap : 3)).iterations(3))
-        .force('x', d3.forceX(cx).strength(0.05))
-        .force('y', d3.forceY(cy).strength(0.07))
+        .force('charge', d3.forceManyBody().strength(node => node.type === 'funder' ? funderCharge : -45 * crowd))
+        .force('collide', d3.forceCollide(node => radius(node) + (node.type === 'funder' ? funderGap : 4)).iterations(3))
+        .force('petals', petals)
+        .force('x', d3.forceX(cx).strength(0.07 / Math.sqrt(aspect)))
+        .force('y', d3.forceY(cy).strength(0.07 * Math.sqrt(aspect)))
         .stop()
-        .tick(450);
+        .tick(480);
 
-      const framed = frameNodes(nodes);
+      if (!layoutNodes.length) {
+        unfunded.forEach((node, index) => {
+          node.x = cx;
+          node.y = cy + index * 48;
+          node.aside = true;
+        });
+        return null;
+      }
+
+      const framed = frameNodes(layoutNodes);
       const top = options.padTop ?? 64;
       const bottom = options.padBottom ?? 52;
       const side = options.padSide ?? 16;
@@ -532,7 +582,7 @@
       const fitX = availW / spanX;
       const fitY = availH / spanY;
       let scale = Math.min(maxScale, fitX, fitY);
-      if (loosen > 1 && nodes.length) {
+      if (loosen > 1 && layoutNodes.length) {
         const contentX = Math.max(1, framed.contentMaxX - framed.contentMinX);
         const contentY = Math.max(1, framed.contentMaxY - framed.contentMinY);
         const extraX = Math.min(loosen, Math.max(1, (availW / scale - (spanX - contentX)) / contentX));
@@ -540,11 +590,11 @@
         if (extraX > 1.01 || extraY > 1.01) {
           const midX = (framed.contentMinX + framed.contentMaxX) / 2;
           const midY = (framed.contentMinY + framed.contentMaxY) / 2;
-          nodes.forEach(node => {
+          layoutNodes.forEach(node => {
             node.x = midX + (node.x - midX) * extraX;
             node.y = midY + (node.y - midY) * extraY;
           });
-          const refit = frameNodes(nodes);
+          const refit = frameNodes(layoutNodes);
           framed.minX = refit.minX;
           framed.maxX = refit.maxX;
           framed.minY = refit.minY;
@@ -558,7 +608,76 @@
         .translate(-(framed.minX + framed.maxX) / 2, -(framed.minY + framed.maxY) / 2);
       fittedK = scale || 1;
       svg.call(zoom.transform, transform);
+      if (unfunded.length) parkBesideWeb(unfunded, layoutNodes, realLinks, transform, width, height, top, bottom, side);
       return null;
+    }
+
+    function parkBesideWeb(unfunded, layoutNodes, realLinks, transform, width, height, top, bottom, side) {
+      const obstacles = [];
+      layoutNodes.forEach(node => {
+        const point = transform.apply([node.x, node.y]);
+        obstacles.push({ x: point[0], y: point[1], pad: radius(node) * transform.k + 12 });
+      });
+      realLinks.forEach(link => {
+        const source = link.source;
+        const target = link.target;
+        if (!source || !target) return;
+        const mx = (source.x + target.x) / 2;
+        const my = (source.y + target.y) / 2;
+        const bend = 0.12;
+        const qx = mx - (target.y - source.y) * bend;
+        const qy = my + (target.x - source.x) * bend;
+        for (let step = 1; step <= 7; step += 1) {
+          const t = step / 8;
+          const u = 1 - t;
+          const point = transform.apply([
+            u * u * source.x + 2 * u * t * qx + t * t * target.x,
+            u * u * source.y + 2 * u * t * qy + t * t * target.y,
+          ]);
+          obstacles.push({ x: point[0], y: point[1], pad: 16 });
+        }
+      });
+      unfunded.forEach((node, index) => {
+        const bubble = radius(node) * transform.k;
+        const labelHalf = 74;
+        const left = Math.max(side + labelHalf, bubble + 18);
+        const right = width - left;
+        const yStart = top + bubble + 8;
+        const yEnd = height - bottom - bubble - 28;
+        const candidates = [];
+        for (let y = yStart; y <= yEnd; y += 22) {
+          candidates.push([left, y], [right, y]);
+        }
+        const span = Math.max(1, right - left);
+        for (let step = 1; step < 5; step += 1) {
+          const x = left + span * (step / 5);
+          candidates.push([x, yStart], [x, yEnd]);
+        }
+        let best = null;
+        let bestScore = -Infinity;
+        candidates.forEach(([cx, cy]) => {
+          if (cx > width - 240 && cy < top + 78) return;
+          const box = { l: cx - labelHalf, r: cx + labelHalf, t: cy - bubble - 6, b: cy + bubble + 24 };
+          let clearance = Infinity;
+          obstacles.forEach(ob => {
+            const dx = Math.max(box.l - ob.x, 0, ob.x - box.r);
+            const dy = Math.max(box.t - ob.y, 0, ob.y - box.b);
+            clearance = Math.min(clearance, Math.hypot(dx, dy) - ob.pad);
+          });
+          const onLeft = Math.abs(cx - left) < 1;
+          const score = (onLeft && clearance >= 12 ? 1000 : 0) + clearance;
+          if (score > bestScore) {
+            bestScore = score;
+            best = [cx, cy + index * 4];
+          }
+        });
+        if (!best) best = [left, yStart];
+        const sim = transform.invert(best);
+        node.x = sim[0];
+        node.y = sim[1];
+        node.aside = true;
+        obstacles.push({ x: best[0], y: best[1], pad: bubble + labelHalf });
+      });
     }
 
     function frameNodes(nodes) {
@@ -578,7 +697,7 @@
         framed.contentMaxX = Math.max(framed.contentMaxX, node.x + r);
         framed.contentMinY = Math.min(framed.contentMinY, node.y - r);
         framed.contentMaxY = Math.max(framed.contentMaxY, node.y + r);
-        const padX = node.type === 'funder' ? Math.max(r + 8, 68) : r;
+        const padX = node.type === 'funder' ? Math.max(r + 8, 80) : r;
         const padBottom = node.type === 'funder' ? r + 32 : r;
         framed.minX = Math.min(framed.minX, node.x - padX);
         framed.maxX = Math.max(framed.maxX, node.x + padX);
@@ -664,8 +783,15 @@
       const label = nodeSel.select('.grant-node__label').interrupt().style('opacity', null);
       label.each(function (node) {
         const text = d3.select(this);
-        const zoomOnly = node.type !== 'funder';
-        text.classed('is-zoom-only', zoomOnly).style('opacity', null);
+        const zoomOnly = node.type !== 'funder' && !node.aside;
+        text.classed('is-zoom-only', zoomOnly).classed('is-aside', Boolean(node.aside)).style('opacity', null);
+        if (node.aside) {
+          const gap = radius(node) + 12;
+          text.attr('text-anchor', 'middle').attr('transform', `translate(0,${gap})`);
+          text.select('.grant-node__name').attr('x', 0).attr('dy', 0).text('No funding yet');
+          text.select('.grant-node__sub').attr('x', 0).attr('dy', '1.15em').text('');
+          return;
+        }
         if (zoomOnly) {
           const gap = radius(node) + 9;
           text.attr('text-anchor', 'middle').attr('transform', `translate(0,${gap})`);

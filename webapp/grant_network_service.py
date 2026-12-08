@@ -698,12 +698,17 @@ def list_cbo_applications(cbo: CBO) -> list[dict]:
         if grant is None:
             continue
         item = serialize_application(application)
-        funder_name = funder_display_name(grant.funder, grant.funder_name)
+        packed = serialize_grant(grant)
         item.update(
             grant_id=grant.id,
             grant_title=grant.title,
-            funder_name=funder_name,
-            funder_initials=initials_for(funder_name),
+            funder_name=packed['funder_name'],
+            funder_initials=packed['funder_initials'],
+            deadline_label=packed['deadline_label'],
+            closing_soon=packed['closing_soon'],
+            grant_open=packed['is_open'],
+            answered_count=sum(1 for row in item['qa'] if str(row['answer'] or '').strip()),
+            question_count=len(item['qa']),
         )
         rows.append(item)
     return rows

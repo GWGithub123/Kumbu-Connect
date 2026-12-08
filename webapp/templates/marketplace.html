@@ -31,7 +31,7 @@
   {% if funding_network.nodes | length < 2 %}
   <p class="grant-network__empty">The funding web fills in as funders post grants and record who they have funded.</p>
   {% endif %}
-  <script id="funding-web-data" type="application/json">{{ {'nodes': funding_network.nodes, 'links': funding_network.links} | tojson }}</script>
+  <script id="funding-web-data" type="application/json">{{ {'nodes': funding_network.nodes, 'links': funding_network.links, 'stats': funding_network.stats or {}, 'interests': (funder_account.interest_labels if funder_account else []) or [], 'grantsUrl': url_for('main.funder_grants')} | tojson }}</script>
 </div>
 {% endif %}
 {% endmacro %}
@@ -54,24 +54,16 @@
   <section class="marketplace-map-card marketplace-map-card--split{% if show_interest_feed %} marketplace-map-card--feed{% endif %}">
     <div class="marketplace-search-stage">
     <form method="GET" action="{{ url_for('main.marketplace') }}" class="marketplace-search-panel" id="filterForm">
-      <div class="marketplace-search-row">
-        <div class="marketplace-search-field">
-          <input type="text" id="q" name="q" class="marketplace-search-input" placeholder="Describe the CBO you want in plain language…" value="{{ q }}">
-        </div>
-        <div class="marketplace-search-actions">
-          <button type="submit" class="btn btn-primary"><i class="fas fa-filter"></i> Search</button>
-          <button type="button" class="btn btn-outline" id="toggleFilters" aria-expanded="false" aria-controls="secondaryFilters">
-            <i class="fas fa-sliders-h"></i> Filters
-          </button>
-          <a href="{{ url_for('main.marketplace') }}" class="btn btn-outline">Clear</a>
-          {{ info_tip('Type what you are looking for in everyday words, such as "girls education in Kisumu". Use Filters to narrow by type, data quality, score or revenue. Clear resets everything.', label='How search works') }}
-        </div>
+      {% set filters_active = f_class or f_badge or min_score_display or max_score_display or min_revenue_display or min_rating_display %}
+      <div class="marketplace-search-bar">
+        <i class="fas fa-magnifying-glass marketplace-search-bar__icon" aria-hidden="true"></i>
+        <input type="text" id="q" name="q" class="marketplace-search-bar__input" placeholder="Describe the CBO you want, like “girls education in Kisumu”" value="{{ q }}" aria-label="Describe the CBO you want">
+        {% if q or filters_active %}
+        <a href="{{ url_for('main.marketplace') }}" class="marketplace-search-bar__icon-btn" aria-label="Clear search and filters" title="Clear"><i class="fas fa-xmark" aria-hidden="true"></i></a>
+        {% endif %}
+        <button type="button" class="marketplace-search-bar__icon-btn{% if filters_active %} is-active{% endif %}" id="toggleFilters" aria-expanded="false" aria-controls="secondaryFilters" aria-label="Filters" title="Filters"><i class="fas fa-sliders-h" aria-hidden="true"></i></button>
+        <button type="submit" class="marketplace-search-bar__submit"><i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i> Search</button>
       </div>
-      <div id="aiSearchStatusBar" class="ai-search-status-bar" hidden aria-live="polite" aria-atomic="true">
-        <span class="ai-search-status-bar__icon"><img src="{{ url_for('static', filename='img/kumbu-connect-logo-mark.png') }}" alt="" aria-hidden="true" class="ai-search-status-bar__logo"></span>
-        <span id="aiSearchStatusText" class="ai-search-status-bar__text"></span>
-      </div>
-
       <div class="filter-drawer-panel" id="secondaryFilters" hidden>
         <div class="filter-drawer-grid">
           <div class="filter-group">
@@ -128,6 +120,17 @@
         </div>
       </div>
     </form>
+    <div class="search-stage" id="searchStage" hidden aria-live="polite">
+      <p class="search-stage__kicker">Searching Kumbu</p>
+      <h2 class="search-stage__title" id="searchStageQuery"></h2>
+      <ol class="search-stage__steps">
+        <li data-step="plan"><span class="search-stage__label">Reading your request</span><span class="search-stage__summary"></span><div class="search-stage__detail"></div></li>
+        <li data-step="scan"><span class="search-stage__label">Checking organisations</span><span class="search-stage__summary"></span><div class="search-stage__detail"></div></li>
+        <li data-step="rank"><span class="search-stage__label">Comparing the closest fits</span><span class="search-stage__summary"></span><div class="search-stage__detail"></div></li>
+        <li data-step="reasons"><span class="search-stage__label">Writing why each one surfaced</span><span class="search-stage__summary"></span><div class="search-stage__detail"></div></li>
+      </ol>
+      <div class="search-stage__meter" aria-hidden="true"><i></i></div>
+    </div>
       {% if show_interest_feed %}
       <div class="marketplace-map-stage marketplace-map-stage--inset">
         <div class="marketplace-map-toolbar">
@@ -143,10 +146,10 @@
         <svg class="marketplace-map-loading-track" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           <defs>
             <linearGradient id="marketplaceMapLoadingGradient" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="100" y2="0">
-              <stop offset="0%" stop-color="#06b6d4"></stop>
-              <stop offset="35%" stop-color="#22c55e"></stop>
-              <stop offset="68%" stop-color="#f59e0b"></stop>
-              <stop offset="100%" stop-color="#7c3aed"></stop>
+              <stop offset="0%" stop-color="#f5b942"></stop>
+              <stop offset="40%" stop-color="#fde68a"></stop>
+              <stop offset="70%" stop-color="#f5b942"></stop>
+              <stop offset="100%" stop-color="#67d4e6"></stop>
             </linearGradient>
           </defs>
           <path class="marketplace-map-loading-track__base" d="M 22 2 H 98 V 98 H 22 A 20 20 0 0 1 2 78 V 22 A 20 20 0 0 1 22 2"></path>
@@ -200,43 +203,93 @@
   </div>
 
   {% if ai_search_active %}
+  <section class="search-brief" aria-label="Your search">
+    <div class="search-brief__row">
+      <span class="search-brief__label">Searched for</span>
+      <span class="search-brief__query">“{{ q }}”</span>
+      {% for chip in search_chips %}
+        {% if chip.kind == 'filter' %}
+        <a class="search-chip search-chip--filter" href="{{ chip.remove_url }}" data-search-link title="Remove this filter" aria-label="Remove filter: {{ chip.label }}">{{ chip.label }} <i class="fas fa-xmark" aria-hidden="true"></i></a>
+        {% else %}
+        <span class="search-chip">{{ chip.label }}</span>
+        {% endif %}
+      {% endfor %}
+    </div>
+    {% if profile_suggestions %}
+    <div class="search-brief__row">
+      <span class="search-brief__label">From your profile</span>
+      {% for chip in profile_suggestions %}
+      <a class="search-chip search-chip--add" href="{{ chip.url }}" data-search-link><i class="fas fa-plus" aria-hidden="true"></i> {{ chip.label }}</a>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if refine_chips %}
+    <div class="search-brief__row">
+      <span class="search-brief__label">Narrow it</span>
+      {% for chip in refine_chips %}
+      <a class="search-chip search-chip--add" href="{{ chip.url }}" data-search-link>{{ chip.label }}</a>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </section>
+
   {% if not cbo_profiles %}
     <div class="empty-state">
       <i class="fas fa-seedling"></i>
       <h2>No organisations found</h2>
-      <p>Try a broader description, or clear the search to browse everyone.</p>
+      <p>Try a broader description, remove a filter above, or clear the search to browse everyone.</p>
       <a href="{{ url_for('main.marketplace') }}" class="btn btn-outline">Clear search</a>
     </div>
   {% else %}
-  <section class="top-results-strip" aria-label="Search result overviews">
-    <div class="top-results-strip__header">
-      <span class="top-results-strip__eyebrow">Top Results</span>
-      <p>The strongest matches for your current search, with an overview of why each one surfaced.</p>
-    </div>
-    <div class="top-results-strip__list">
-      {% for item in cbo_profiles %}
-        {% set match = item.ai_match or {} %}
-        {% set result_url = url_for('main.cbo_profile', slug=item.cbo.slug, q=q, ss=match.get('score')) if match.get('score') is not none else url_for('main.cbo_profile', slug=item.cbo.slug, q=q) %}
-        <article class="top-results-card">
-          <a href="{{ result_url }}" class="top-results-card__stretch-link" aria-label="Open {{ item.profile.get('name', item.cbo.name) }} profile"></a>
-          <span class="top-results-card__score">{{ match.get('score', item.score or 0) }}/100</span>
-          <strong>{{ item.profile.get('name', item.cbo.name) }}</strong>
-          <span class="top-results-card__meta">{{ item.profile.get('location', item.cbo.location) or 'Location TBD' }}</span>
-          {% if item.get('detailed_ai_overview_bullets') %}
-          <div class="top-results-card__analysis-block">
-            <span class="top-results-card__analysis-label">Overview</span>
-            <ul class="top-results-card__analysis-list">
-              {% for bullet in item.get('detailed_ai_overview_bullets', [])[:4] %}
-                <li>{{ bullet }}</li>
+    {% for group in search_groups %}
+    <section class="search-group" aria-labelledby="search-group-{{ group.key }}">
+      <header class="search-group__head">
+        <h2 id="search-group-{{ group.key }}">{{ group.title }}</h2>
+        <span class="search-group__count">{{ group['items'] | length }}</span>
+        <p>{{ group.note }}</p>
+      </header>
+      <div class="search-group__list">
+        {% for item in group['items'] %}
+          {% set match = item.ai_match or {} %}
+          {% set match_score = match.get('score', item.score or 0) or 0 %}
+          {% set result_url = url_for('main.cbo_profile', slug=item.cbo.slug, q=q, ss=match.get('score')) if match.get('score') is not none else url_for('main.cbo_profile', slug=item.cbo.slug, q=q) %}
+          <article class="search-result">
+            <header class="search-result__head">
+              <div>
+                <h3><a href="{{ result_url }}">{{ item.profile.get('name', item.cbo.name) }}</a></h3>
+                <p class="search-result__place"><i class="fas fa-location-dot" aria-hidden="true"></i> {{ item.profile.get('location', item.cbo.location) or 'Location not set' }}</p>
+              </div>
+              <span class="search-result__score{% if match_score >= 70 %} is-strong{% elif match_score >= 45 %} is-good{% endif %}">{{ match_score }}/100 match</span>
+            </header>
+            {% if item.search_reasons %}
+            <ul class="search-result__reasons">
+              {% for reason in item.search_reasons %}
+              <li><span>{{ reason.text }}</span>{% if reason.source %}<em>{{ reason.source }}</em>{% endif %}</li>
               {% endfor %}
             </ul>
-          </div>
-          {% endif %}
-          <a href="{{ result_url }}" class="top-results-card__button">View Profile <i class="fas fa-arrow-right"></i></a>
-        </article>
+            {% endif %}
+            {% if item.search_missing or item.search_gaps %}
+            <p class="search-result__missing"><i class="fas fa-circle-info" aria-hidden="true"></i> <span>{{ item.search_missing }}{% if item.search_missing and item.search_gaps %} {% endif %}{% if item.search_gaps %}<small>{{ item.search_gaps | join(' · ') }}</small>{% endif %}</span></p>
+            {% endif %}
+            <footer class="search-result__actions">
+              <a href="{{ result_url }}" class="search-result__open">View profile <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
+            </footer>
+          </article>
+        {% endfor %}
+      </div>
+    </section>
+    {% endfor %}
+    {% set more_results = cbo_profiles[8:] %}
+    {% if more_results %}
+    <div class="marketplace-section-divider" aria-label="More results">
+      <span>More results</span>
+    </div>
+    <div class="cbo-grid">
+      {% for item in more_results %}
+        {{ render_cbo_card(item, ai_search_active, q) }}
       {% endfor %}
     </div>
-  </section>
+    {% endif %}
   {% endif %}
   {% else %}
   <div class="marketplace-section-divider" aria-label="{{ 'More to consider' if interest_directory_active else 'All CBOs section' }}">
@@ -287,7 +340,7 @@
 {% block scripts %}
 {% if funding_network %}
 <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
-<script src="{{ url_for('static', filename='js/funding_network.js') }}?v=20261207c"></script>
+<script src="{{ url_for('static', filename='js/funding_network.js') }}?v=20261208f"></script>
 {% endif %}
 <script>
 const mapModal = document.getElementById('cboMapModal');
@@ -319,7 +372,6 @@ let mapsLoaderPromise = null;
 let marketplaceViewMode = 'hybrid';
 let mapLoadingRunnerFrameId = 0;
 let mapLoadingRunnerStartTime = 0;
-let aiStatusInterval = null;
 let reuseLiveGlobe = false;
 let globeMarkerCtor = null;
 let globeFlightFrame = 0;
@@ -431,78 +483,155 @@ function syncMarketplaceLoadingTrackGeometry() {
   }
 }
 
-const AI_STATUS_BASE_MESSAGES = [
-  'Scanning all registered CBOs\u2026',
-  'Analyzing community feedback\u2026',
-  'Measuring community involvement\u2026',
-  'Evaluating financial projections\u2026',
-  'Reviewing operational health\u2026',
-  'Assessing impact scores\u2026',
-  'Comparing partner networks\u2026',
-  'Mapping geographic coverage\u2026',
-  'Reviewing community ratings\u2026',
-  'Ranking results by relevance\u2026',
-];
+const SEARCH_STAGE_ORDER = ['plan', 'scan', 'rank', 'reasons'];
+const SEARCH_STAGE_MIN_MS = 1400;
+let searchStageQueue = Promise.resolve();
+let searchStageTicker = 0;
+let searchStageRun = 0;
 
-function buildAiStatusMessages(query) {
-  const extra = [];
-  if (/farm|agri|crop|livestock|seed/i.test(query)) {
-    extra.push('Finding farming-based CBOs\u2026', 'Analyzing agricultural impact\u2026');
-  }
-  if (/health|medic|clinic|hospital|nurs/i.test(query)) {
-    extra.push('Scanning community health CBOs\u2026', 'Reviewing health service records\u2026');
-  }
-  if (/water|sanit|hygien/i.test(query)) {
-    extra.push('Locating water \u0026 sanitation CBOs\u2026', 'Reviewing clean water access data\u2026');
-  }
-  if (/school|educat|learn|youth|child|literacy/i.test(query)) {
-    extra.push('Finding education-focused CBOs\u2026', 'Analyzing literacy \u0026 learning outcomes\u2026');
-  }
-  if (/tool|equipment|rental|hardware/i.test(query)) {
-    extra.push('Searching tool rental programmes\u2026', 'Reviewing equipment access data\u2026');
-  }
-  if (/environment|climate|tree|forest|conservation/i.test(query)) {
-    extra.push('Scanning environmental CBOs\u2026', 'Reviewing conservation impact\u2026');
-  }
-  if (/women|gender|girl|female/i.test(query)) {
-    extra.push('Finding women-led organisations\u2026', 'Measuring gender inclusion metrics\u2026');
-  }
-  if (/financ|revenue|income|fund|invest/i.test(query)) {
-    extra.push('Analyzing financial projections\u2026', 'Reviewing revenue streams\u2026');
-  }
-  if (/impact|community/i.test(query)) {
-    extra.push('Measuring community impact scores\u2026', 'Reviewing grassroots initiatives\u2026');
-  }
-  return [...new Set([...extra, ...AI_STATUS_BASE_MESSAGES])];
+function searchStageEl() {
+  return document.getElementById('searchStage');
 }
 
-function startAiStatusMessages(query) {
-  const bar = document.getElementById('aiSearchStatusBar');
-  const textEl = document.getElementById('aiSearchStatusText');
-  if (!bar || !textEl) return;
-  stopAiStatusMessages();
-  const messages = buildAiStatusMessages(query || '');
-  let index = 0;
-  bar.hidden = false;
-  textEl.textContent = messages[0];
-  textEl.style.opacity = '1';
-  aiStatusInterval = setInterval(() => {
-    textEl.style.opacity = '0';
-    setTimeout(() => {
-      index = (index + 1) % messages.length;
-      textEl.textContent = messages[index];
-      textEl.style.opacity = '1';
-    }, 350);
-  }, 2600);
+function escapeStageText(value) {
+  return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 }
 
-function stopAiStatusMessages() {
-  if (aiStatusInterval) {
-    clearInterval(aiStatusInterval);
-    aiStatusInterval = null;
+function sleepStage(ms) {
+  return new Promise(resolve => window.setTimeout(resolve, ms));
+}
+
+function setSearchStageStep(step) {
+  const stage = searchStageEl();
+  if (!stage) return;
+  const reached = SEARCH_STAGE_ORDER.indexOf(step);
+  stage.querySelectorAll('.search-stage__steps > li').forEach((item, index) => {
+    item.classList.toggle('is-done', index < reached || (step === 'done'));
+    item.classList.toggle('is-active', index === reached);
+  });
+  const meter = stage.querySelector('.search-stage__meter i');
+  if (meter) {
+    const done = step === 'done' ? SEARCH_STAGE_ORDER.length : Math.max(0, reached) + 0.5;
+    meter.style.width = `${Math.round((done / SEARCH_STAGE_ORDER.length) * 100)}%`;
   }
-  const bar = document.getElementById('aiSearchStatusBar');
-  if (bar) bar.hidden = true;
+}
+
+function setSearchStageDetail(step, html) {
+  const stage = searchStageEl();
+  const detail = stage ? stage.querySelector(`[data-step="${step}"] .search-stage__detail`) : null;
+  if (detail) {
+    detail.innerHTML = html;
+    detail.classList.add('is-in');
+  }
+}
+
+function setSearchStageSummary(step, text) {
+  const stage = searchStageEl();
+  const summary = stage ? stage.querySelector(`[data-step="${step}"] .search-stage__summary`) : null;
+  if (summary) summary.textContent = text;
+}
+
+function placeSearchStage(stage) {
+  const host = stage.offsetParent;
+  const map = host ? host.querySelector('.marketplace-map-stage') : null;
+  if (!host || !map) {
+    stage.classList.remove('is-placed');
+    stage.style.left = '';
+    stage.style.top = '';
+    return;
+  }
+  const hostRect = host.getBoundingClientRect();
+  const mapRect = map.getBoundingClientRect();
+  const width = stage.offsetWidth;
+  stage.classList.add('is-placed');
+  stage.style.left = `${Math.round(mapRect.left - hostRect.left + Math.max(16, (mapRect.width - width) / 2))}px`;
+  stage.style.top = `${Math.round(mapRect.top - hostRect.top + 24)}px`;
+  stage.style.maxHeight = `${Math.max(300, Math.round(mapRect.height - 48))}px`;
+}
+
+function stopSearchStageTicker() {
+  if (searchStageTicker) {
+    window.clearInterval(searchStageTicker);
+    searchStageTicker = 0;
+  }
+}
+
+function startSearchStage(query) {
+  const stage = searchStageEl();
+  if (!stage) return;
+  stopSearchStageTicker();
+  searchStageRun += 1;
+  searchStageQueue = Promise.resolve();
+  stage.querySelectorAll('.search-stage__detail, .search-stage__summary').forEach(node => {
+    node.innerHTML = '';
+    node.classList.remove('is-in');
+  });
+  const title = document.getElementById('searchStageQuery');
+  if (title) title.textContent = `“${query}”`;
+  stage.hidden = false;
+  stage.classList.remove('is-leaving');
+  placeSearchStage(stage);
+  setSearchStageStep('plan');
+  setSearchStageDetail('plan', '<p class="search-stage__note">Working out what you are looking for.</p>');
+}
+
+function stopSearchStage() {
+  stopSearchStageTicker();
+  searchStageRun += 1;
+  const stage = searchStageEl();
+  if (stage) stage.hidden = true;
+}
+
+function paintSearchStageEvent(event) {
+  if (event.type === 'plan') {
+    const chips = (event.chips || []).map(chip => `<span class="search-stage__chip${chip.kind === 'filter' ? ' is-filter' : ''}">${escapeStageText(chip.label)}</span>`);
+    const extras = (event.suggestions || []).length
+      ? `<p class="search-stage__note">${(event.suggestions || []).length} idea${event.suggestions.length === 1 ? '' : 's'} from your profile to add after.</p>`
+      : '';
+    setSearchStageDetail('plan', `${chips.length ? `<div class="search-stage__chips">${chips.join('')}</div>` : '<p class="search-stage__note">Searching across every organisation.</p>'}${extras}`);
+    setSearchStageSummary('plan', (event.chips || []).map(chip => chip.label).join(', ') || 'Every organisation');
+    setSearchStageStep('plan');
+    return;
+  }
+  if (event.type === 'scan') {
+    const names = event.names || [];
+    setSearchStageSummary('scan', `${event.kept} of ${event.checked} fit`);
+    setSearchStageStep('scan');
+    setSearchStageDetail('scan', `<p class="search-stage__note"><strong>${event.checked}</strong> checked · <strong>${event.kept}</strong> fit your filters</p><p class="search-stage__ticker" id="searchStageTicker">${escapeStageText(names[0] || '')}</p>`);
+    stopSearchStageTicker();
+    if (names.length > 1) {
+      let index = 0;
+      searchStageTicker = window.setInterval(() => {
+        const ticker = document.getElementById('searchStageTicker');
+        if (!ticker) return stopSearchStageTicker();
+        index = (index + 1) % names.length;
+        ticker.textContent = names[index];
+      }, 260);
+    }
+    return;
+  }
+  if (event.type === 'rank') {
+    stopSearchStageTicker();
+    const top = (event.top || []).map(name => `<li>${escapeStageText(name)}</li>`).join('');
+    setSearchStageSummary('rank', (event.top || [])[0] ? `${event.top[0]} leads` : 'No close fits');
+    setSearchStageStep('rank');
+    setSearchStageDetail('rank', top ? `<ol class="search-stage__top">${top}</ol>` : '<p class="search-stage__note">No close fits yet.</p>');
+    return;
+  }
+  if (event.type === 'reasons') {
+    setSearchStageSummary('reasons', `${event.count} written`);
+    setSearchStageStep('reasons');
+    setSearchStageDetail('reasons', `<p class="search-stage__note">Wrote reasons for the top ${event.count}, each tied to their profile.</p>`);
+  }
+}
+
+function queueSearchStageEvent(event, run) {
+  searchStageQueue = searchStageQueue.then(async () => {
+    if (run !== searchStageRun) return;
+    paintSearchStageEvent(event);
+    await sleepStage(SEARCH_STAGE_MIN_MS);
+  });
+  return searchStageQueue;
 }
 
 function stopMarketplaceLoadingRunner(resetOffset = true) {
@@ -1785,96 +1914,151 @@ async function handleMarketplaceSearchSubmit(event) {
   if (!filterForm || !marketplaceRoot) {
     return;
   }
-
   const requestUrl = buildMarketplaceSearchUrl(filterForm);
-  const queryValue = String(new FormData(filterForm).get('q') || '').trim();
+  runMarketplaceSearch(requestUrl);
+}
+
+function applyMarketplaceHtml(html, pageUrl) {
+  const parsed = new DOMParser().parseFromString(html, 'text/html');
+  const nextRoot = parsed.getElementById('marketplaceExperience');
+  if (!nextRoot) {
+    window.location.assign(pageUrl.toString());
+    return;
+  }
+  if (parsed.title) {
+    document.title = parsed.title;
+  }
+
+  const keepMapStage = marketplaceMapInstance ? document.querySelector('.marketplace-map-stage') : null;
+  if (keepMapStage) {
+    const rect = keepMapStage.getBoundingClientRect();
+    keepMapStage.style.position = 'fixed';
+    keepMapStage.style.top = `${rect.top}px`;
+    keepMapStage.style.left = `${rect.left}px`;
+    keepMapStage.style.width = `${rect.width}px`;
+    keepMapStage.style.height = `${rect.height}px`;
+    keepMapStage.style.zIndex = '20';
+    document.body.appendChild(keepMapStage);
+    reuseLiveGlobe = true;
+  }
+
+  marketplaceRoot.replaceWith(nextRoot);
+  stopSearchStageTicker();
+
+  if (keepMapStage) {
+    const slot = document.querySelector('#marketplaceExperience .marketplace-map-stage');
+    if (slot) {
+      slot.replaceWith(keepMapStage);
+    }
+    keepMapStage.style.position = '';
+    keepMapStage.style.top = '';
+    keepMapStage.style.left = '';
+    keepMapStage.style.width = '';
+    keepMapStage.style.height = '';
+    keepMapStage.style.zIndex = '';
+  }
+
+  window.history.replaceState({}, '', `${pageUrl.pathname}${pageUrl.search}`);
+  initializeMarketplaceExperience();
+}
+
+async function readSearchStream(response, run) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let html = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (value) buffer += decoder.decode(value, { stream: true });
+    let newline = buffer.indexOf('\n');
+    while (newline >= 0) {
+      const line = buffer.slice(0, newline).trim();
+      buffer = buffer.slice(newline + 1);
+      newline = buffer.indexOf('\n');
+      if (!line) continue;
+      const event = JSON.parse(line);
+      if (event.type === 'error') throw new Error('Search stream reported an error');
+      if (event.type === 'done') html = event.html || '';
+      else queueSearchStageEvent(event, run);
+    }
+    if (done) break;
+  }
+  return html;
+}
+
+async function runMarketplaceSearch(pageUrl) {
+  if (!marketplaceRoot) {
+    window.location.assign(pageUrl.toString());
+    return;
+  }
+  const queryValue = String(pageUrl.searchParams.get('q') || '').trim();
 
   if (marketplaceRequestController) {
     marketplaceRequestController.abort();
   }
-
   const controller = new AbortController();
   marketplaceRequestController = controller;
   closeHoverCard();
   clearAnalysisCards();
   setMarketplaceSubmissionState(true, Boolean(queryValue));
-  if (queryValue) {
-    startAiStatusMessages(queryValue);
-  }
 
   try {
-    const response = await fetch(requestUrl.toString(), {
-      credentials: 'same-origin',
-      headers: {
-        'X-Requested-With': 'XMLHttpRequest',
-      },
-      signal: controller.signal,
-    });
-    const html = await response.text();
-
-    if (!response.ok) {
-      throw new Error(`Marketplace request failed with status ${response.status}`);
-    }
-
-    const parsed = new DOMParser().parseFromString(html, 'text/html');
-    const nextRoot = parsed.getElementById('marketplaceExperience');
-    if (!nextRoot) {
-      window.location.assign(response.url || requestUrl.toString());
-      return;
-    }
-
-    if (parsed.title) {
-      document.title = parsed.title;
-    }
-
-    const keepMapStage = marketplaceMapInstance ? document.querySelector('.marketplace-map-stage') : null;
-    if (keepMapStage) {
-      const rect = keepMapStage.getBoundingClientRect();
-      keepMapStage.style.position = 'fixed';
-      keepMapStage.style.top = `${rect.top}px`;
-      keepMapStage.style.left = `${rect.left}px`;
-      keepMapStage.style.width = `${rect.width}px`;
-      keepMapStage.style.height = `${rect.height}px`;
-      keepMapStage.style.zIndex = '20';
-      document.body.appendChild(keepMapStage);
-      reuseLiveGlobe = true;
-    }
-
-    marketplaceRoot.replaceWith(nextRoot);
-    stopAiStatusMessages();
-
-    if (keepMapStage) {
-      const slot = document.querySelector('#marketplaceExperience .marketplace-map-stage');
-      if (slot) {
-        slot.replaceWith(keepMapStage);
+    let html = '';
+    if (queryValue) {
+      startSearchStage(queryValue);
+      const run = searchStageRun;
+      const streamUrl = new URL(pageUrl.toString());
+      streamUrl.pathname = '{{ url_for("main.marketplace_search_stream") }}';
+      const response = await fetch(streamUrl.toString(), {
+        credentials: 'same-origin',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        signal: controller.signal,
+      });
+      if (!response.ok || !response.body) {
+        throw new Error(`Marketplace search failed with status ${response.status}`);
       }
-      keepMapStage.style.position = '';
-      keepMapStage.style.top = '';
-      keepMapStage.style.left = '';
-      keepMapStage.style.width = '';
-      keepMapStage.style.height = '';
-      keepMapStage.style.zIndex = '';
+      html = await readSearchStream(response, run);
+      await searchStageQueue;
+      if (run !== searchStageRun) return;
+      setSearchStageStep('done');
+      await sleepStage(900);
+    } else {
+      const response = await fetch(pageUrl.toString(), {
+        credentials: 'same-origin',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        throw new Error(`Marketplace request failed with status ${response.status}`);
+      }
+      html = await response.text();
     }
-
-    const nextUrl = response.url ? new URL(response.url, window.location.origin) : requestUrl;
-    window.history.replaceState({}, '', `${nextUrl.pathname}${nextUrl.search}`);
-
-    initializeMarketplaceExperience();
+    if (!html) throw new Error('Marketplace search returned no page');
+    applyMarketplaceHtml(html, pageUrl);
   } catch (error) {
     if (error.name === 'AbortError') {
-      stopAiStatusMessages();
       return;
     }
     console.error('Marketplace search request failed', error);
-    stopAiStatusMessages();
+    stopSearchStage();
     setMarketplaceSubmissionState(false);
-    window.location.assign(requestUrl.toString());
+    window.location.assign(pageUrl.toString());
   } finally {
     if (marketplaceRequestController === controller) {
       marketplaceRequestController = null;
     }
   }
 }
+
+document.addEventListener('click', event => {
+  const link = event.target.closest('a[data-search-link]');
+  if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+  event.preventDefault();
+  const url = new URL(link.href, window.location.origin);
+  const input = document.getElementById('q');
+  if (input) input.value = url.searchParams.get('q') || '';
+  runMarketplaceSearch(url);
+});
 
 function readGlobeLatLng(value) {
   if (!value) {
@@ -2524,6 +2708,7 @@ const FUNDING_WEB_BACKDROP_MS = 750;
 let fundingWebPanel = null;
 let fundingWebNetwork = null;
 let webNodeById = new Map();
+let webFlowData = null;
 let dossierStack = [];
 let fundingWebOverlay = null;
 let fundingWebFlightProjector = null;
@@ -2722,7 +2907,7 @@ function webDossierHtml(node, pinned, stack) {
   if (!funder && node.badge) notes.push(`${node.badge} data badge`);
   if (!funder && node.score) notes.push(`Impact score ${node.score}`);
   const parent = stack.length > 1 ? stack[stack.length - 2] : null;
-  const backLabel = parent ? `Back to ${parent.name}` : 'Interest feed';
+  const backLabel = parent ? `Back to ${parent.name}` : 'Funding flow';
   const state = pinned
     ? 'Pinned. This card stays while you hover other circles. Click a name below to open that card.'
     : 'Preview. Click the circle to pin this card.';
@@ -2755,11 +2940,117 @@ function webDossierHtml(node, pinned, stack) {
     </div>`;
 }
 
+function webLatestYear(years) {
+  const found = String(years || '').match(/\d{4}/g);
+  return found ? Number(found[found.length - 1]) : 0;
+}
+
+function webFlowOverviewHtml(data) {
+  const nodes = data.nodes || [];
+  const funders = nodes.filter(node => node.type === 'funder');
+  const stats = data.stats || {};
+  const viewer = funders.find(node => node.is_viewer);
+  const interests = new Set((data.interests || []).map(label => String(label).toLowerCase()));
+  const openCalls = funders.reduce((sum, node) => sum + (node.open_grants || 0), 0);
+  const tiles = [
+    [stats.kes_total_label || '—', 'Recorded grants'],
+    [String(stats.funders ?? funders.length), funders.length === 1 ? 'Funder' : 'Funders'],
+    [String(stats.cbos ?? 0), 'Organisations funded'],
+    [String(openCalls), openCalls === 1 ? 'Open call' : 'Open calls'],
+  ].map(([value, label]) => `<div class="web-flow__stat"><strong>${escapeWebText(value)}</strong><span>${escapeWebText(label)}</span></div>`).join('');
+
+  const grantsUrl = escapeWebText(data.grantsUrl || '#');
+  const you = viewer
+    ? `<div class="web-flow__you">
+        <p class="web-flow__you-kicker">Your giving</p>
+        <p class="web-flow__you-line"><strong>${escapeWebText(viewer.total_label || 'Amount not recorded')}</strong> to ${viewer.connections || 0} organisation${viewer.connections === 1 ? '' : 's'}${viewer.open_grants ? ` · ${viewer.open_grants} open call${viewer.open_grants === 1 ? '' : 's'}` : ''}</p>
+        <div class="web-flow__you-actions">
+          <button type="button" class="web-flow__btn" data-web-node="${escapeWebText(viewer.id)}">Show my grants</button>
+          <a class="web-flow__btn web-flow__btn--ghost" href="${grantsUrl}">Record or post a grant</a>
+        </div>
+      </div>`
+    : `<div class="web-flow__you">
+        <p class="web-flow__you-kicker">You are not on the web yet</p>
+        <p class="web-flow__you-line">Record grants you have made, or post an open call. Organisations will see you here, linked to the groups you fund.</p>
+        <div class="web-flow__you-actions"><a class="web-flow__btn" href="${grantsUrl}">Go to grant calls</a></div>
+      </div>`;
+
+  const calls = [];
+  funders.forEach(funder => (funder.calls || []).forEach(call => calls.push({ funder, call })));
+  calls.forEach(item => {
+    item.fits = (item.call.interests || []).some(label => interests.has(String(label).toLowerCase()));
+  });
+  calls.sort((a, b) => Number(b.fits) - Number(a.fits));
+  const callRows = calls.slice(0, 6).map(({ funder, call, fits }) => {
+    const facts = [call.amount_label, call.deadline_label].filter(Boolean).join(' · ');
+    return `<button type="button" class="web-brief__row web-flow__call" data-web-node="${escapeWebText(funder.id)}">
+      <span>
+        <strong>${escapeWebText(call.title)}</strong>
+        <small>${escapeWebText(funder.name)}${facts ? ` · ${escapeWebText(facts)}` : ''}</small>
+        ${fits ? '<small class="web-flow__fit">Fits your interests</small>' : ''}
+      </span>
+    </button>`;
+  }).join('');
+
+  const nameById = new Map(nodes.map(node => [node.id, node.name]));
+  const recent = (data.links || [])
+    .filter(link => nameById.has(link.source) && nameById.has(link.target))
+    .slice()
+    .sort((a, b) => webLatestYear(b.years) - webLatestYear(a.years) || (Number(b.amount) || 0) - (Number(a.amount) || 0))
+    .slice(0, 5)
+    .map(link => `<button type="button" class="web-brief__row" data-web-node="${escapeWebText(link.target)}">
+      <span>
+        <strong>${escapeWebText(nameById.get(link.target))}</strong>
+        <small>from ${escapeWebText(nameById.get(link.source))}${link.years ? ` · ${escapeWebText(link.years)}` : ''}</small>
+      </span>
+      <em>${escapeWebText(link.amount_label || 'Amount unrecorded')}</em>
+    </button>`).join('');
+
+  const biggest = funders
+    .filter(node => node.connections)
+    .slice()
+    .sort((a, b) => (Number(b.total) || 0) - (Number(a.total) || 0))
+    .slice(0, 5)
+    .map(node => `<button type="button" class="web-brief__row" data-web-node="${escapeWebText(node.id)}">
+      <span>
+        <strong>${escapeWebText(node.name)}${node.is_viewer ? ' (you)' : ''}</strong>
+        <small>${node.connections} organisation${node.connections === 1 ? '' : 's'} funded${node.open_grants ? ` · ${node.open_grants} open call${node.open_grants === 1 ? '' : 's'}` : ''}</small>
+      </span>
+      <em>${escapeWebText(node.total_label || '')}</em>
+    </button>`).join('');
+
+  return `<div class="web-dossier__bar">
+      <div>
+        <h2>Funding flow</h2>
+        <p class="web-dossier__state">Every grant recorded on Kumbu. Hover a circle to look closer, or click it to pin its card.</p>
+      </div>
+    </div>
+    <div class="web-dossier__scroll">
+      <div class="web-flow__stats">${tiles}</div>
+      ${you}
+      <section class="web-brief__section">
+        <h4>Open grant calls</h4>
+        ${callRows || '<p class="web-brief__empty">No open calls right now.</p>'}
+      </section>
+      ${recent ? `<section class="web-brief__section"><h4>Latest recorded grants</h4>${recent}</section>` : ''}
+      ${biggest ? `<section class="web-brief__section"><h4>Funders by money moved</h4>${biggest}</section>` : ''}
+      <p class="web-brief__zoom">Line thickness follows the grant size. Scroll to zoom in for amounts, places, and years. Figures come from recorded awards only.</p>
+    </div>`;
+}
+
 function showWebDossier(node, pinned) {
   const dossier = document.getElementById('webDossier');
   const feed = document.getElementById('interestFeedBody');
   const hint = document.getElementById('interestWebHint');
   if (!dossier || !feed) return;
+  if (!node && stageView === 'web' && webFlowData) {
+    dossierStack = [];
+    feed.hidden = true;
+    if (hint) hint.hidden = true;
+    dossier.hidden = false;
+    dossier.innerHTML = webFlowOverviewHtml(webFlowData);
+    return;
+  }
   if (!node) {
     dossierStack = [];
     dossier.hidden = true;
@@ -2833,6 +3124,7 @@ function ensureFundingWebNetwork() {
   }
   const dataNode = document.getElementById('funding-web-data');
   const data = dataNode ? JSON.parse(dataNode.textContent || '{}') : {};
+  webFlowData = data;
   webNodeById = new Map((data.nodes || []).map(node => [node.id, node]));
   fundingWebNetwork = window.KumbuFundingNetwork.mount({
     container: fundingWebPanel,
@@ -2909,12 +3201,10 @@ async function setStageView(view, button) {
       await nextFrame();
       stage.classList.add('is-web');
       panel.classList.add('is-open');
+      if (!fundingWebNetwork || !fundingWebNetwork.pinned) showWebDossier(null, false);
       if (network) {
         await network.animateIn(projector);
       }
-      const hint = document.getElementById('interestWebHint');
-      const feed = document.getElementById('interestFeedBody');
-      if (hint && feed && !feed.hidden) hint.hidden = false;
     } else {
       if (fundingWebNetwork) fundingWebNetwork.setPinned('');
       dossierStack = [];

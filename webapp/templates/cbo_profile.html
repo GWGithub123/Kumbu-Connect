@@ -206,8 +206,10 @@
 
     {% if isolated_view and not embedded_layout %}
     <div class="activity-tabs" role="navigation" aria-label="SMS activity sections">
+      {% if session.get('developer_access') %}
       <a href="{{ url_for('main.community_feedback_cbo_detail', cbo_id=cbo.id) }}" class="activity-tab">SMS Feedback</a>
       <a href="{{ url_for('main.community_feedback_cbo_detail', cbo_id=cbo.id) }}#google-form-responses" class="activity-tab">Intake Responses</a>
+      {% endif %}
       {% if bookkeeping_visible %}
       <a href="{{ url_for('main.cbo_profile', slug=cbo.slug, isolated='bookkeeping-live') }}" class="activity-tab{% if isolated_bookkeeping_live %} is-active{% endif %}">Bookkeeping Activity</a>
       <a href="{{ url_for('main.cbo_profile', slug=cbo.slug, isolated='bookkeeping-digitized') }}" class="activity-tab{% if isolated_bookkeeping_digitized %} is-active{% endif %}">Digitized Documents</a>

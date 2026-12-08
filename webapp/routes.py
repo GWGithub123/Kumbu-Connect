@@ -19,7 +19,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 from urllib.parse import parse_qs, urlencode, urlparse
 from anthropic import APIConnectionError, APIStatusError, APITimeoutError, Anthropic, BadRequestError, RateLimitError
-from flask import Blueprint, render_template, redirect, url_for, flash, abort, jsonify, request, current_app, send_file, Response, session, has_request_context
+from flask import Blueprint, render_template, redirect, url_for, flash, abort, jsonify, request, current_app, send_file, Response, session, has_request_context, stream_with_context
 from flask_login import login_required, current_user
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 import qrcode
@@ -83,10 +83,12 @@ from .models import (
     User,
 )
 from .gemini_service import (
+    MATCH_REASON_SOURCES,
     answer_marketplace_cbo_question,
     explain_search_match,
     interpret_marketplace_query,
     rank_marketplace_candidates,
+    write_marketplace_match_reasons,
 )
 from .bookkeeping_audit_service import audit_bookkeeping_document, audit_bookkeeping_group
 from .funding_audit_service import FundingAuditError, build_funding_audit_payload, observed_charitable_giving
@@ -246,32 +248,239 @@ def index():
 @login_required
 def marketplace():
     _require_funder()
-    # ── Read filter params ───────────────────────────────────────
-    q = request.args.get('q', '').strip()
-    classification_arg = request.args.get('classification', '').strip().lower()
-    badge_arg = request.args.get('badge', '').strip().lower()
-    min_score_arg = request.args.get('min_score', '').strip()
-    max_score_arg = request.args.get('max_score', '').strip()
-    min_revenue_arg = request.args.get('min_revenue', '').strip()
-    min_rating_arg = request.args.get('min_rating', '').strip()
-    sort_arg = request.args.get('sort', '').strip()
+    context = {}
+    for event in _marketplace_events(request.args):
+        if event.get('type') == 'context':
+            context = event['context']
+    return render_template('marketplace.html', **context)
+
+
+@main_bp.route('/marketplace/search-stream')
+@login_required
+def marketplace_search_stream():
+    _require_funder()
+    args = request.args.copy()
+
+    def generate():
+        try:
+            # The view's DB session closes before streaming starts; re-attach the user.
+            db.session.add(current_user._get_current_object())
+            for event in _marketplace_events(args):
+                if event.get('type') == 'context':
+                    html = render_template('marketplace.html', **event['context'])
+                    yield json.dumps({'type': 'done', 'html': html}) + '\n'
+                else:
+                    yield json.dumps(event, default=str) + '\n'
+        except Exception:
+            current_app.logger.exception('Marketplace search stream failed')
+            yield json.dumps({'type': 'error'}) + '\n'
+
+    return Response(
+        stream_with_context(generate()),
+        mimetype='application/x-ndjson',
+        headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'},
+    )
+
+
+MARKETPLACE_DROPPABLE_FILTERS = ('classification', 'badge', 'min_score', 'min_revenue', 'min_rating')
+
+
+def _marketplace_url(args, **changes) -> str:
+    params = {key: value for key, value in args.items() if value not in (None, '')}
+    for key, value in changes.items():
+        if value in (None, ''):
+            params.pop(key, None)
+        else:
+            params[key] = value
+    params.pop('sort', None)
+    return url_for('main.marketplace', **params)
+
+
+SEARCH_CHIP_FILLER = {
+    'project', 'projects', 'program', 'programs', 'programme', 'programmes', 'organisation',
+    'organisations', 'organization', 'organizations', 'cbo', 'cbos', 'group', 'groups', 'work',
+    'working', 'community', 'communities', 'local', 'kenya', 'that', 'with', 'who', 'are', 'and', 'the',
+    'find', 'show', 'looking', 'need', 'want', 'works', 'does', 'doing', 'has', 'have', 'having', 'some',
+    'positive', 'negative', 'good', 'great', 'strong', 'best', 'feedback', 'history', 'record', 'track',
+    'giving', 'give', 'gives', 'out', 'for', 'from', 'their', 'them', 'any', 'all',
+}
+
+
+def _search_criteria_chips(ai_search: dict | None, args, drop: set) -> list[dict]:
+    if not ai_search:
+        return []
+    filters = ai_search.get('structured_filters') or {}
+    preferences = ai_search.get('qualitative_preferences') or {}
+    chips = []
+
+    def removable(key: str, label: str):
+        if args.get(key) or key in drop:
+            return
+        remaining = ','.join(sorted(drop | {key}))
+        chips.append({'label': label, 'kind': 'filter', 'remove_url': _marketplace_url(args, drop=remaining)})
+
+    classification = str(filters.get('classification') or '').strip().lower()
+    if classification:
+        removable('classification', f'Sector: {classification.title()}')
+    badge = str(filters.get('badge') or '').strip().lower()
+    if badge:
+        removable('badge', f'{badge.title()} data')
+    if filters.get('min_score') not in (None, '', 0):
+        removable('min_score', f"Impact score {filters['min_score']}+")
+    if filters.get('min_revenue') not in (None, '', 0):
+        try:
+            removable('min_revenue', f"Revenue KSh {float(filters['min_revenue']):,.0f}+")
+        except (TypeError, ValueError):
+            pass
+    if filters.get('min_rating') not in (None, '', 0):
+        removable('min_rating', f"Rating {filters['min_rating']}/10+")
+
+    seen = set()
+    for term in list(preferences.get('mission_alignment_terms') or []) + list(filters.get('text_terms') or []):
+        label = ' '.join(str(term or '').split()).strip()
+        key = label.lower()
+        if len(label) < 3 or key in seen or key == classification or key in SEARCH_CHIP_FILLER:
+            continue
+        seen.add(key)
+        chips.append({'label': label[0].upper() + label[1:], 'kind': 'theme'})
+        if len(seen) >= 4:
+            break
+    sentiment = str(preferences.get('feedback_sentiment') or 'any')
+    if sentiment in {'positive', 'very_positive'}:
+        chips.append({'label': 'Good community feedback', 'kind': 'theme'})
+    return chips
+
+
+def _profile_search_suggestions(q: str, funder_view: dict, args) -> list[dict]:
+    if not q:
+        return []
+    lowered = q.lower()
+    suggestions = []
+    for place in (funder_view.get('geographic_focus') or [])[:3]:
+        place = str(place or '').strip()
+        if place and place.lower() not in lowered:
+            suggestions.append({'label': place, 'url': _marketplace_url(args, q=f'{q} in {place}', drop='')})
+    for label in (funder_view.get('interest_labels') or [])[:3]:
+        label = str(label or '').strip()
+        first = label.split(' ')[0].lower().strip('&,')
+        if label and first not in lowered:
+            suggestions.append({'label': label, 'url': _marketplace_url(args, q=f'{q}, {label.lower()}', drop='')})
+    return suggestions[:5]
+
+
+def _refine_search_chips(q: str, cbo_profiles: list[dict], args) -> list[dict]:
+    if not q or len(cbo_profiles) < 2:
+        return []
+    chips = []
+    with_feedback = sum(1 for item in cbo_profiles if (item['community_feedback'] or {}).get('avg_rating') is not None)
+    if 0 < with_feedback < len(cbo_profiles) and not args.get('min_rating'):
+        chips.append({'label': 'Has community feedback', 'url': _marketplace_url(args, min_rating='1')})
+    with_money = sum(1 for item in cbo_profiles if item['total_revenue'])
+    if 0 < with_money < len(cbo_profiles) and not args.get('min_revenue'):
+        chips.append({'label': 'Has financial records', 'url': _marketplace_url(args, min_revenue='1')})
+    places = defaultdict(int)
+    for item in cbo_profiles[:8]:
+        place = short_place(item['cbo'], item['profile'] or {})
+        if place:
+            places[place] += 1
+    for place, _count in sorted(places.items(), key=lambda pair: -pair[1])[:2]:
+        if place.lower() not in q.lower():
+            chips.append({'label': f'Only {place}', 'url': _marketplace_url(args, q=f'{q} in {place}')})
+    return chips[:4]
+
+
+def _search_reason_facts(item: dict) -> dict:
+    cbo = item['cbo']
+    profile = item['profile'] or {}
+    feedback = item['community_feedback'] or {}
+    facts = {}
+
+    def put(key, value, limit=320):
+        text = ' '.join(str(value or '').split()).strip()
+        if text and text.lower() not in _PLACEHOLDER_PROFILE_VALUES:
+            facts[key] = text[:limit]
+
+    put('focus_areas', profile.get('focus_areas') or cbo.focus_areas)
+    put('tagline', profile.get('tagline'))
+    put('summary', profile.get('flagship_summary') or cbo.flagship_summary, 420)
+    flagship = profile.get('flagship_project')
+    if isinstance(flagship, dict):
+        put('flagship_project', ' — '.join(str(flagship.get(key) or '') for key in ('name', 'description') if flagship.get(key)))
+    else:
+        put('flagship_project', flagship)
+    put('success_story', profile.get('success_story'), 360)
+    impacts = []
+    for impact in (profile.get('quantified_impact') or [])[:3]:
+        if isinstance(impact, dict):
+            impacts.append(' '.join(str(impact.get(key) or '') for key in ('metric_value', 'metric_unit', 'description')).strip())
+    put('impact', '; '.join(part for part in impacts if part))
+    put('location', profile.get('location') or cbo.location)
+    if feedback.get('avg_rating') is not None:
+        quotes = [quote.get('quote', '') for quote in (feedback.get('recent_quotes') or [])[:2]]
+        put('feedback', f"Average rating {feedback['avg_rating']}/10 from {feedback.get('responses', 0)} responses. " + ' '.join(f'"{quote}"' for quote in quotes if quote), 420)
+    if item['total_revenue']:
+        put('financials', f"About KSh {item['total_revenue']:,.0f} in recorded revenue")
+    put('founded', profile.get('founded_year'))
+    return facts
+
+
+def _search_gaps(item: dict) -> list[str]:
+    gaps = []
+    if not item['total_revenue']:
+        gaps.append('No financial records yet')
+    if (item['community_feedback'] or {}).get('avg_rating') is None:
+        gaps.append('No community feedback yet')
+    return gaps
+
+
+SEARCH_FIT_GROUPS = (
+    ('strong', 'Strong fit', 'Does the work you searched for, in the place you asked about.'),
+    ('elsewhere', 'Right work, different place', 'Does this work, but outside the place in your search.'),
+    ('partial', 'Worth a look', 'Matches part of what you asked for.'),
+)
+
+
+def _marketplace_events(args):
+    q = args.get('q', '').strip()
+    classification_arg = args.get('classification', '').strip().lower()
+    badge_arg = args.get('badge', '').strip().lower()
+    min_score_arg = args.get('min_score', '').strip()
+    max_score_arg = args.get('max_score', '').strip()
+    min_revenue_arg = args.get('min_revenue', '').strip()
+    min_rating_arg = args.get('min_rating', '').strip()
+    sort_arg = args.get('sort', '').strip()
+    drop = {value for value in args.get('drop', '').split(',') if value in MARKETPLACE_DROPPABLE_FILTERS}
 
     saved_cbo_ids = _saved_cbo_ids_for_user(current_user)
     funder_account = ensure_funder_profile(current_user) if _user_has_funder_role(current_user) else None
     funder_account_view = serialize_funder_profile(funder_account)
 
     ai_search = interpret_marketplace_query(q) if q else None
-    ai_filters = ai_search.get('structured_filters', {}) if ai_search else {}
+    ai_filters = dict(ai_search.get('structured_filters', {})) if ai_search else {}
     ai_preferences = ai_search.get('qualitative_preferences', {}) if ai_search else {}
+    for key in drop:
+        ai_filters[key] = '' if key in {'classification', 'badge'} else None
 
-    f_class = classification_arg or (ai_filters.get('classification', '').strip().lower() if ai_filters else '')
-    f_badge = badge_arg or (ai_filters.get('badge', '').strip().lower() if ai_filters else '')
+    search_chips = _search_criteria_chips(ai_search, args, drop)
+    profile_suggestions = _profile_search_suggestions(q, funder_account_view, args)
+    if q:
+        yield {
+            'type': 'plan',
+            'chips': search_chips,
+            'suggestions': profile_suggestions,
+            'explanation': (ai_search or {}).get('explanation', ''),
+        }
+
+    f_class = classification_arg or (str(ai_filters.get('classification') or '').strip().lower() if ai_filters else '')
+    f_badge = badge_arg or (str(ai_filters.get('badge') or '').strip().lower() if ai_filters else '')
     f_min_score = _parse_int_arg(min_score_arg, ai_filters.get('min_score') if ai_filters else None, 0)
     f_max_score = _parse_int_arg(max_score_arg, ai_filters.get('max_score') if ai_filters else None, 100)
     f_min_rev = _parse_float_arg(min_revenue_arg, ai_filters.get('min_revenue') if ai_filters else None, 0.0)
     f_min_rating = _parse_float_arg(min_rating_arg, ai_filters.get('min_rating') if ai_filters else None, 0.0)
-    f_sort = sort_arg or (ai_search.get('recommended_sort') if ai_search else '') or 'name'
     ai_search_active = bool(q)
+    if ai_search_active and sort_arg in {'', 'name', 'funder_match'}:
+        sort_arg = 'ai_match'
+    f_sort = sort_arg or 'name'
 
     cbos = _visible_cbo_query().all()
     cbo_profiles = []
@@ -285,7 +494,6 @@ def marketplace():
         score = cbo.social_impact_score or 0
         badge = cbo.data_quality_badge or 'bronze'
 
-        # ── Apply filters ──────────────────────────────────────
         if f_class and f_class not in [c.lower() for c in classifications]:
             continue
         if f_badge and badge != f_badge:
@@ -296,7 +504,6 @@ def marketplace():
         if f_min_rating and (avg_rating is None or avg_rating < f_min_rating):
             continue
 
-        # ── Compute growth rate from growth_metrics_json ──────────────
         growth_data = _safe_json_list(cbo.growth_metrics_json)
         revenue_growth = _compute_growth_rate(growth_data, 'revenue')
         rentals_growth = _compute_growth_rate(growth_data, 'rentals')
@@ -304,12 +511,6 @@ def marketplace():
 
         if f_min_rev and total_revenue < f_min_rev:
             continue
-
-        if q and not ai_search_active:
-            q_lower = q.lower()
-            if q_lower not in cbo.name.lower() and q_lower not in (cbo.location or '').lower() \
-                    and q_lower not in (cbo.focus_areas or '').lower():
-                continue
 
         map_data_changed = ensure_cbo_geocoded(cbo, profile=profile) or map_data_changed
 
@@ -328,6 +529,14 @@ def marketplace():
             'can_save_by_viewer': _viewer_can_save_cbos(current_user) and not _user_owns_cbo(current_user, cbo),
             'saved_by_viewer': cbo.id in saved_cbo_ids,
         })
+
+    if q:
+        yield {
+            'type': 'scan',
+            'checked': len(cbos),
+            'kept': len(cbo_profiles),
+            'names': [item['profile'].get('name') or item['cbo'].name for item in cbo_profiles[:18]],
+        }
 
     ai_ranking_summary = ''
     ai_match_groups = []
@@ -356,6 +565,11 @@ def marketplace():
         for item in cbo_profiles:
             item['ai_match'] = match_lookup.get(item['cbo'].slug)
         ai_match_groups = _build_ai_match_groups(cbo_profiles)
+        leaders = sorted(cbo_profiles, key=lambda item: -((item['ai_match'] or {}).get('score') or 0))[:3]
+        yield {
+            'type': 'rank',
+            'top': [item['profile'].get('name') or item['cbo'].name for item in leaders],
+        }
 
     for item in cbo_profiles:
         overview_bullets = _build_detailed_ai_overview_bullets(item)
@@ -365,7 +579,6 @@ def marketplace():
     if map_data_changed:
         db.session.commit()
 
-    # ── Sort ───────────────────────────────────────────────
     if f_sort == 'ai_match' and ai_search_active:
         cbo_profiles.sort(key=lambda item: (
             -(item['ai_match'] or {}).get('score', 0),
@@ -390,6 +603,35 @@ def marketplace():
             'funder_match':   lambda x: -((x.get('funder_match') or {}).get('score') or 0),
         }.get(f_sort, lambda x: x['cbo'].name)
         cbo_profiles.sort(key=sort_key)
+
+    search_groups = []
+    refine_chips = []
+    if ai_search_active and cbo_profiles:
+        candidates = []
+        for item in cbo_profiles[:8]:
+            candidates.append({
+                'slug': item['cbo'].slug,
+                'name': item['profile'].get('name') or item['cbo'].name,
+                'ai_score': (item['ai_match'] or {}).get('score') or 0,
+                'facts': _search_reason_facts(item),
+            })
+        written = write_marketplace_match_reasons(q, candidates)
+        buckets = {key: [] for key, _title, _note in SEARCH_FIT_GROUPS}
+        for item in cbo_profiles[:8]:
+            entry = written.get(item['cbo'].slug) or {'fit': 'partial', 'reasons': [], 'missing': ''}
+            item['search_reasons'] = [
+                {'text': reason['text'], 'source': MATCH_REASON_SOURCES.get(reason['source'], '')}
+                for reason in entry.get('reasons') or []
+            ]
+            item['search_missing'] = entry.get('missing') or ''
+            item['search_gaps'] = _search_gaps(item)
+            buckets.get(entry.get('fit'), buckets['partial']).append(item)
+        search_groups = [
+            {'key': key, 'title': title, 'note': note, 'items': buckets[key]}
+            for key, title, note in SEARCH_FIT_GROUPS if buckets[key]
+        ]
+        refine_chips = _refine_search_chips(q, cbo_profiles, args)
+        yield {'type': 'reasons', 'count': len(candidates)}
 
     interest_highlights = []
     if funder_account is not None:
@@ -437,28 +679,33 @@ def marketplace():
         for item in map_profiles
         if item['cbo'].latitude is not None and item['cbo'].longitude is not None
     ]
-    return render_template('marketplace.html',
-                           cbo_profiles=cbo_profiles,
-                           interest_directory_active=interest_directory_active,
-                           interest_directory_total=interest_directory_total,
-                           q=q, f_class=f_class, f_badge=f_badge,
-                           f_min_score=f_min_score, f_max_score=f_max_score,
-                           f_min_rev=f_min_rev, f_min_rating=f_min_rating,
-                           f_sort=f_sort, ai_search=ai_search, ai_search_active=ai_search_active,
-                           ai_ranking_summary=ai_ranking_summary, ai_preferences=ai_preferences,
-                           ai_match_groups=ai_match_groups,
-                           google_maps_api_key=get_google_maps_api_key(),
-                           map_pins=map_pins,
-                           min_score_display=min_score_arg if min_score_arg else (f_min_score if f_min_score else ''),
-                           max_score_display=max_score_arg if max_score_arg else (f_max_score if (max_score_arg or (ai_filters and ai_filters.get('max_score') is not None)) else ''),
-                           min_revenue_display=min_revenue_arg if min_revenue_arg else (int(f_min_rev) if f_min_rev else ''),
-                           min_rating_display=min_rating_arg if min_rating_arg else (f_min_rating if f_min_rating else ''),
-                           funder_account=funder_account_view,
-                           interest_highlights=interest_highlights,
-                           funding_network=build_funding_network(
-                               profile_url_for=lambda other: url_for('main.cbo_profile', slug=other.slug),
-                               viewer_funder=funder_key(current_user.id, ''),
-                           ))
+    yield {'type': 'context', 'context': dict(
+        cbo_profiles=cbo_profiles,
+        interest_directory_active=interest_directory_active,
+        interest_directory_total=interest_directory_total,
+        q=q, f_class=f_class, f_badge=f_badge,
+        f_min_score=f_min_score, f_max_score=f_max_score,
+        f_min_rev=f_min_rev, f_min_rating=f_min_rating,
+        f_sort=f_sort, ai_search=ai_search, ai_search_active=ai_search_active,
+        ai_ranking_summary=ai_ranking_summary, ai_preferences=ai_preferences,
+        ai_match_groups=ai_match_groups,
+        search_chips=search_chips,
+        profile_suggestions=profile_suggestions,
+        search_groups=search_groups,
+        refine_chips=refine_chips,
+        google_maps_api_key=get_google_maps_api_key(),
+        map_pins=map_pins,
+        min_score_display=min_score_arg if min_score_arg else (f_min_score if f_min_score else ''),
+        max_score_display=max_score_arg if max_score_arg else (f_max_score if (max_score_arg or (ai_filters and ai_filters.get('max_score') is not None)) else ''),
+        min_revenue_display=min_revenue_arg if min_revenue_arg else (int(f_min_rev) if f_min_rev else ''),
+        min_rating_display=min_rating_arg if min_rating_arg else (f_min_rating if f_min_rating else ''),
+        funder_account=funder_account_view,
+        interest_highlights=interest_highlights,
+        funding_network=build_funding_network(
+            profile_url_for=lambda other: url_for('main.cbo_profile', slug=other.slug),
+            viewer_funder=funder_key(current_user.id, ''),
+        ),
+    )}
 
 
 @main_bp.route('/saved-cbos')
@@ -3442,8 +3689,9 @@ def run_community_feedback_checkins():
 def community_feedback_cbo_detail(cbo_id):
     cbo = CBO.query.get_or_404(cbo_id)
     _require_sms_activity_access(cbo)
-    if _has_developer_access():
-        session['developer_sms_cbo_id'] = cbo.id
+    if not _has_developer_access():
+        return redirect(url_for('main.cbo_dashboard'))
+    session['developer_sms_cbo_id'] = cbo.id
     active_contact_thread_id = request.args.get('thread', type=int)
 
     subscribers = CommunitySubscriber.query.filter_by(cbo_id=cbo.id).order_by(
