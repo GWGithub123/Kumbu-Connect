@@ -589,6 +589,7 @@
     }
 
     function render() {
+      if (animating) return;
       const { width, height } = size();
       svg.attr('viewBox', `0 0 ${width} ${height}`);
       svg.interrupt();
@@ -615,6 +616,7 @@
         })
         .attr('stroke-width', linkWidth)
         .attr('d', link => linkPath(link, center))
+        .style('transition', null)
         .style('stroke-dasharray', null)
         .style('stroke-dashoffset', null)
         .style('opacity', null);
@@ -746,6 +748,38 @@
       return (index * 37) % 260;
     }
 
+    function pathLength(path) {
+      try {
+        return path.getTotalLength() || 0;
+      } catch (error) {
+        return 0;
+      }
+    }
+
+    function retractLinks() {
+      if (!linkSel || linkSel.empty()) {
+        return d3.select(svgNode).transition('draw').duration(0);
+      }
+      linkSel.interrupt('draw');
+      linkSel.each(function () {
+        const length = pathLength(this);
+        this.style.transition = 'none';
+        if (length < 1) {
+          this.style.opacity = '0';
+          return;
+        }
+        this.style.strokeDasharray = `${length} ${length}`;
+        this.style.strokeDashoffset = '0px';
+      });
+      const sample = linkSel.node();
+      if (sample) sample.getBoundingClientRect();
+      return linkSel.transition('draw')
+        .duration(240)
+        .ease(d3.easeCubicOut)
+        .style('stroke-dashoffset', function () { return `${pathLength(this)}px`; })
+        .style('opacity', '0');
+    }
+
     function hideLinks() {
       linkSel.each(function () {
         const length = this.getTotalLength();
@@ -826,18 +860,12 @@
       const { points, centre } = startPoints(project);
 
       const labelFade = nodeSel.select('.grant-node__label').transition('fade').duration(180).style('opacity', 0);
+      if (linkLabelSel) linkLabelSel.interrupt('fade').style('opacity', '0');
 
-      linkSel.each(function () {
-        const length = this.getTotalLength();
-        d3.select(this).style('stroke-dasharray', `${length} ${length}`).style('stroke-dashoffset', 0);
-      });
-      const linkRetract = linkSel.transition('draw')
-        .duration(380)
-        .ease(d3.easeCubicIn)
-        .style('stroke-dashoffset', function () { return this.getTotalLength(); });
+      const linkRetract = retractLinks();
 
       const funderShrink = nodeSel.filter(node => node.type === 'funder').transition('fly')
-        .delay((node, index) => 160 + index * 40)
+        .delay((node, index) => 280 + index * 40)
         .duration(480)
         .ease(d3.easeBackIn.overshoot(1.4))
         .style('opacity', 0)
@@ -847,7 +875,7 @@
         });
 
       const cboFlight = nodeSel.filter(node => node.type !== 'funder').transition('fly')
-        .delay((node, index) => 260 + stagger(node, index))
+        .delay((node, index) => 320 + stagger(node, index))
         .duration(850)
         .ease(d3.easeCubicInOut)
         .on('start', function (node) { d3.select(this).classed('is-flying', points.has(node.id)); })

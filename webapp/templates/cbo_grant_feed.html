@@ -200,7 +200,7 @@
 
 {% block scripts %}
 <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
-<script src="{{ url_for('static', filename='js/funding_network.js') }}?v=20261206j"></script>
+<script src="{{ url_for('static', filename='js/funding_network.js') }}?v=20261207c"></script>
 <script>
 (function () {
   const dataNode = document.getElementById('grant-network-data');
@@ -218,6 +218,7 @@
   let network = null;
   let map = null;
   let overlay = null;
+  let flightProjector = null;
   let stageView = {{ ('web' if initial_stage == 'web' else 'map') | tojson }};
   let stageViewBusy = false;
   const home = { center: { lat: 0.23, lng: 37.9 }, bounds: { south: -4.72, west: 33.91, north: 5.06, east: 41.91 } };
@@ -290,14 +291,46 @@
     };
   }
 
+  function projectorPlacesPoint(project) {
+    const mapElement = document.getElementById('grantFeedMap');
+    if (!project || !mapElement || mapElement.clientWidth < 2 || mapElement.clientHeight < 2) return false;
+    const sample = project({ lat: home.center.lat, lng: home.center.lng });
+    return Boolean(sample) && Number.isFinite(sample.x) && Number.isFinite(sample.y);
+  }
+
+  function waitForMapDraw() {
+    return new Promise(resolve => {
+      let pending = true;
+      const finish = () => {
+        if (!pending) return;
+        pending = false;
+        resolve();
+      };
+      const timer = window.setTimeout(finish, 120);
+      if (map && window.google && google.maps && google.maps.event) {
+        google.maps.event.addListenerOnce(map, 'idle', () => {
+          window.clearTimeout(timer);
+          finish();
+        });
+      }
+    });
+  }
+
   async function readyProjector() {
     if (!projectionOverlay()) return null;
-    for (let attempt = 0; attempt < 8; attempt += 1) {
-      const project = projector();
-      if (project) return project;
-      await waitFor(30);
+    if (map && window.google && google.maps && google.maps.event) {
+      google.maps.event.trigger(map, 'resize');
     }
-    return null;
+    const deadline = performance.now() + 2500;
+    while (performance.now() < deadline) {
+      const project = projector();
+      if (projectorPlacesPoint(project)) {
+        flightProjector = project;
+        return project;
+      }
+      await waitForMapDraw();
+    }
+    return flightProjector || projector();
   }
 
   function showSide(view) {
@@ -340,7 +373,7 @@
       } else {
         filterByFunder('');
         const web = network;
-        const flight = web ? web.animateOut(projector()) : Promise.resolve();
+        const flight = web ? web.animateOut(flightProjector || projector()) : Promise.resolve();
         await waitFor(web ? 480 : 0);
         panel.classList.remove('is-open');
         stage.classList.remove('is-web');
@@ -519,6 +552,7 @@
       gestureHandling: 'greedy',
       clickableIcons: false,
     });
+    projectionOverlay();
     placeMarkers();
     google.maps.event.addListenerOnce(map, 'idle', () => {
       projectionOverlay();

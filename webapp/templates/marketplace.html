@@ -287,7 +287,7 @@
 {% block scripts %}
 {% if funding_network %}
 <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
-<script src="{{ url_for('static', filename='js/funding_network.js') }}?v=20261206j"></script>
+<script src="{{ url_for('static', filename='js/funding_network.js') }}?v=20261207c"></script>
 {% endif %}
 <script>
 const mapModal = document.getElementById('cboMapModal');
@@ -2339,6 +2339,7 @@ async function mountMarketplaceFlatMap(mapElement) {
     clickableIcons: false,
   });
   marketplaceMapInstance = map;
+  fundingWebProjectionOverlay();
   if (typeof window.kumbuAttachOverview === 'function') {
     window.kumbuAttachOverview(map, mapElement);
   }
@@ -2525,6 +2526,7 @@ let fundingWebNetwork = null;
 let webNodeById = new Map();
 let dossierStack = [];
 let fundingWebOverlay = null;
+let fundingWebFlightProjector = null;
 let fundingWebResize = null;
 let stageView = 'map';
 let stageViewBusy = false;
@@ -2585,18 +2587,50 @@ function fundingWebProjector() {
   };
 }
 
+function projectorPlacesPoint(project) {
+  const mapElement = document.getElementById('marketplaceMap');
+  if (!project || !mapElement || mapElement.clientWidth < 2 || mapElement.clientHeight < 2) {
+    return false;
+  }
+  const sample = project({ lat: FLAT_MAP_HOME.center.lat, lng: FLAT_MAP_HOME.center.lng });
+  return Boolean(sample) && Number.isFinite(sample.x) && Number.isFinite(sample.y);
+}
+
+function waitForMapDraw() {
+  return new Promise(resolve => {
+    let pending = true;
+    const finish = () => {
+      if (!pending) return;
+      pending = false;
+      resolve();
+    };
+    const timer = window.setTimeout(finish, 120);
+    if (marketplaceMapInstance && window.google && google.maps && google.maps.event) {
+      google.maps.event.addListenerOnce(marketplaceMapInstance, 'idle', () => {
+        window.clearTimeout(timer);
+        finish();
+      });
+    }
+  });
+}
+
 async function readyFundingWebProjector() {
   if (!fundingWebProjectionOverlay()) {
     return null;
   }
-  for (let attempt = 0; attempt < 8; attempt += 1) {
+  if (marketplaceMapInstance && window.google && google.maps && google.maps.event) {
+    google.maps.event.trigger(marketplaceMapInstance, 'resize');
+  }
+  const deadline = performance.now() + 2500;
+  while (performance.now() < deadline) {
     const projector = fundingWebProjector();
-    if (projector) {
+    if (projectorPlacesPoint(projector)) {
+      fundingWebFlightProjector = projector;
       return projector;
     }
-    await waitFor(30);
+    await waitForMapDraw();
   }
-  return null;
+  return fundingWebFlightProjector || fundingWebProjector();
 }
 
 function openFundingWebProfile(node) {
@@ -2886,7 +2920,7 @@ async function setStageView(view, button) {
       dossierStack = [];
       showWebDossier(null, false);
       const network = fundingWebNetwork;
-      const flight = network ? network.animateOut(fundingWebProjector()) : Promise.resolve();
+      const flight = network ? network.animateOut(fundingWebFlightProjector || fundingWebProjector()) : Promise.resolve();
       await waitFor(network ? 480 : 0);
       panel.classList.remove('is-open');
       stage.classList.remove('is-web');

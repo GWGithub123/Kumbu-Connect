@@ -13633,11 +13633,6 @@ svg.is-zoom-years .grant-link-label__years {
   background: rgba(16, 24, 46, .52);
   backdrop-filter: blur(5px) saturate(.9);
   -webkit-backdrop-filter: blur(5px) saturate(.9);
-  clip-path: circle(0 at var(--web-ox, 90%) var(--web-oy, 28px));
-  transition: clip-path .75s cubic-bezier(.7, 0, .3, 1);
-}
-.funding-web.is-open .funding-web__backdrop {
-  clip-path: circle(150% at var(--web-ox, 90%) var(--web-oy, 28px));
 }
 .funding-web__canvas {
   z-index: 1;
@@ -13755,8 +13750,7 @@ svg.is-zoom-years .grant-link-label__years {
   box-shadow: 0 0 0 2px var(--teal);
 }
 @media (prefers-reduced-motion: reduce) {
-  .map-web-toggle__thumb,
-  .funding-web__backdrop {
+  .map-web-toggle__thumb {
     transition: none;
   }
   .grant-more[open] { animation: none; }
