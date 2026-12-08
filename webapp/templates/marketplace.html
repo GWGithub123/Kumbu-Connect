@@ -542,12 +542,20 @@ function placeSearchStage(stage) {
   }
   const hostRect = host.getBoundingClientRect();
   const mapRect = map.getBoundingClientRect();
+  const toolbar = map.querySelector('.marketplace-map-toolbar');
+  const toolbarBottom = toolbar ? toolbar.getBoundingClientRect().bottom : mapRect.top;
+  const topInset = Math.max(16, Math.round(toolbarBottom - mapRect.top) + 14);
   const width = stage.offsetWidth;
   stage.classList.add('is-placed');
   stage.style.left = `${Math.round(mapRect.left - hostRect.left + Math.max(16, (mapRect.width - width) / 2))}px`;
-  stage.style.top = `${Math.round(mapRect.top - hostRect.top + 24)}px`;
-  stage.style.maxHeight = `${Math.max(300, Math.round(mapRect.height - 48))}px`;
+  stage.style.top = `${Math.round(mapRect.top - hostRect.top + topInset)}px`;
+  stage.style.maxHeight = `${Math.max(220, Math.round(mapRect.height - topInset - 16))}px`;
 }
+
+window.addEventListener('resize', () => {
+  const stage = searchStageEl();
+  if (stage && !stage.hidden) placeSearchStage(stage);
+});
 
 function stopSearchStageTicker() {
   if (searchStageTicker) {
