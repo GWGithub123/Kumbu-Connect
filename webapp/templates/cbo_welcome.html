@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Grants for {{ cbo.name }} — Kumbu Connect{% endblock %}
+
+{% block content %}
+<div class="welcome-grants">
+  <header class="welcome-grants__intro">
+    <p class="welcome-grants__kicker">Your profile is started</p>
+    <h1>{{ cbo.name }}</h1>
+    <p>{{ profile.get('location') or cbo.location }} · {{ profile.get('focus_areas') or cbo.focus_areas }}</p>
+  </header>
+
+  {% if grants %}
+  <h2>Three grants close to your work</h2>
+  <div class="welcome-grants__list">
+    {% for grant in grants %}
+    <article class="welcome-grant">
+      <div class="welcome-grant__identity">
+        <span class="grant-card__avatar" aria-hidden="true">{{ grant.funder_initials }}</span>
+        <div>
+          <p class="welcome-grant__funder">{{ grant.funder_name }}</p>
+          <h3>{{ grant.title }}</h3>
+        </div>
+      </div>
+      <p class="welcome-grant__meta">{{ grant.amount_label or 'Amount set with the funder' }}{% if grant.deadline_label %} · {{ grant.deadline_label }}{% endif %}{% if grant.region_label %} · {{ grant.region_label }}{% endif %}</p>
+      {% if grant.summary %}<p class="welcome-grant__summary">{{ grant.summary }}</p>{% endif %}
+      {% if grant.fit_reasons %}
+      <p class="welcome-grant__why">{{ grant.fit_reasons[0] }}</p>
+      {% elif not grant.welcome_match %}
+      <p class="welcome-grant__why">An open call. It is not a close match for your location yet.</p>
+      {% endif %}
+      <a class="welcome-grant__apply" href="{{ url_for('main.cbo_grant_application', grant_id=grant.id, welcome=1) }}">Fill out this application</a>
+    </article>
+    {% endfor %}
+  </div>
+  <p class="welcome-grants__note">Finish one application and what you write is read onto your profile. You can skip this and go straight to the full grant list.</p>
+  {% else %}
+  <p class="welcome-grants__note">There are no open grant calls right now. You can go to the grant page and check again later.</p>
+  {% endif %}
+
+  <form method="POST" action="{{ url_for('main.cbo_welcome_skip') }}" class="welcome-grants__skip">
+    <button type="submit">Skip and go to grants</button>
+  </form>
+</div>
+{% endblock %}

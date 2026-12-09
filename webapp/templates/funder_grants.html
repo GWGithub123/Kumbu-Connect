@@ -4,84 +4,71 @@
 {% block content %}
 {% set values = form_values or {} %}
 <div class="container container--browse funder-workspace funder-profile-page funder-grants-page">
-  <section class="funder-workspace-hero">
+  <section class="funder-workspace-hero grant-desk-hero">
     <div>
       <p class="funder-workspace-hero__eyebrow">Grant calls</p>
       <h1>Post grants and show who you fund</h1>
     </div>
-    <p class="funder-workspace-hero__lede">Open calls appear in the grants feed of every organisation whose work and region fit.<br>Grants you record become links in the funding network that CBOs see.</p>
+    <p class="funder-workspace-hero__lede">Drop a form you already use, or write a call from the side. Open calls stay on this page.</p>
   </section>
 
-  <div class="funder-profile-board">
-    <form method="POST" class="funder-section funder-section--span funder-grant-form">
-      <input type="hidden" name="action" value="post_grant">
+  <div class="grant-launch">
+    <div class="grant-drop" id="grantDrop">
+      <input type="file" id="grantFormFile" accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,.csv,.jpg,.jpeg,.png,.webp,.heic,.heif" hidden>
+      <i class="fas fa-file-arrow-up" aria-hidden="true"></i>
+      <div>
+        <strong id="grantDropTitle">Drop your grant form</strong>
+        <p id="grantDropCopy">PDF, Word, Excel, or a photo. A window opens with every question we found.</p>
+      </div>
+      <button type="button" class="btn btn-outline btn-sm" id="grantDropBrowse">Choose a file</button>
+      <p class="grant-drop__status" id="grantDropStatus" hidden></p>
+    </div>
+    <button type="button" class="grant-launch__write" id="openGrantDrawer">
+      <i class="fas fa-pen" aria-hidden="true"></i>
+      <span>Write a call</span>
+      <small>Open a short form on the side for a title, amount, deadline, and your own questions.</small>
+    </button>
+  </div>
+
+  <div class="grant-board">
+    <section class="funder-section grant-board__active" id="activeGrants">
       <div class="funder-section__head">
-        <h2><i class="fas fa-bullhorn" aria-hidden="true"></i> Post a grant call</h2>
-        <p>Organisations see the title, what it funds, the amount, and the deadline.</p>
+        <h2><i class="fas fa-chart-line" aria-hidden="true"></i> Active grants</h2>
+        <p>Open calls, and where each application stands.</p>
       </div>
-      <div class="funder-profile-grid funder-profile-grid--org">
-        <div class="form-group funder-grant-form__wide">
-          <label for="grant_title">Title</label>
-          <input type="text" id="grant_title" name="title" value="{{ values.title or '' }}" placeholder="Community water points 2027" required maxlength="255">
-        </div>
-        <div class="form-group funder-grant-form__wide">
-          <label for="grant_summary">What it funds</label>
-          <textarea id="grant_summary" name="summary" rows="3" required placeholder="Small grants for community groups that build or repair water points and train local committees to run them.">{{ values.summary or '' }}</textarea>
-        </div>
-        <div class="form-group">
-          <label for="grant_amount_min">Smallest award</label>
-          <input type="text" inputmode="decimal" id="grant_amount_min" name="amount_min" value="{{ values.amount_min or '' }}" placeholder="50,000">
-        </div>
-        <div class="form-group">
-          <label for="grant_amount_max">Largest award</label>
-          <input type="text" inputmode="decimal" id="grant_amount_max" name="amount_max" value="{{ values.amount_max or '' }}" placeholder="500,000">
-        </div>
-        <div class="form-group">
-          <label for="grant_currency">Currency</label>
-          <select id="grant_currency" name="currency">
-            {% for code in ['KES', 'USD', 'EUR', 'GBP'] %}
-            <option value="{{ code }}" {% if (values.currency or 'KES') == code %}selected{% endif %}>{{ code }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div class="form-group">
-          <label for="grant_deadline">Deadline</label>
-          <input type="date" id="grant_deadline" name="deadline" value="{{ values.deadline or '' }}">
-        </div>
-        <div class="form-group">
-          <label for="grant_regions">Regions</label>
-          <input type="text" id="grant_regions" name="regions" value="{{ values.regions or '' }}" placeholder="Kisumu, Siaya. Leave blank for all of Kenya">
-        </div>
-        <div class="form-group">
-          <label for="grant_url">Application link</label>
-          <input type="text" id="grant_url" name="application_url" value="{{ values.application_url or '' }}" placeholder="https://">
-        </div>
-        <div class="form-group funder-grant-form__wide">
-          <label for="grant_eligibility">Who can apply</label>
-          <textarea id="grant_eligibility" name="eligibility" rows="2" placeholder="Registered CBOs with at least one year of activity.">{{ values.eligibility or '' }}</textarea>
-        </div>
-        <div class="form-group funder-grant-form__wide">
-          <label for="grant_questions">Your own questions <span class="funder-section__hint">(optional, one per line)</span></label>
-          <textarea id="grant_questions" name="questions" rows="3" placeholder="How will the community keep the water point running after the grant ends?">{{ values.questions or '' }}</textarea>
-          <small class="funder-section__hint">Every application already covers the project, the need, who it reaches, the budget, the timeline, and how success is measured.</small>
-        </div>
+      {% if active_grants %}
+      <div class="grant-tracker">
+        {% for grant in active_grants %}
+        <article class="grant-tracker__card">
+          <header class="grant-tracker__head">
+            <h3>{{ grant.title }}</h3>
+            <span class="funder-grant-list__status funder-grant-list__status--open">Open</span>
+          </header>
+          <p class="grant-tracker__meta">{{ [grant.amount_label, grant.deadline_label, grant.region_label] | select | join(' · ') }}</p>
+          {% if grant.from_file %}
+          <p class="grant-tracker__source"><i class="fas fa-file-lines" aria-hidden="true"></i> {{ grant.field_count }} application field{{ '' if grant.field_count == 1 else 's' }}{% if grant.form_filename %} from {{ grant.form_filename }}{% endif %}</p>
+          {% else %}
+          <p class="grant-tracker__source">{{ grant.field_count }} application field{{ '' if grant.field_count == 1 else 's' }}</p>
+          {% endif %}
+          <ul class="grant-tracker__pipeline">
+            <li><strong>{{ grant.new_count }}</strong><span>New</span></li>
+            <li><strong>{{ grant.reviewing_count }}</strong><span>In review</span></li>
+            <li><strong>{{ grant.awarded_count }}</strong><span>Awarded</span></li>
+            <li><strong>{{ grant.declined_count }}</strong><span>Not selected</span></li>
+          </ul>
+          <div class="grant-tracker__actions">
+            <a class="btn btn-sm btn-primary" href="{{ url_for('main.funder_grant_applications', grant_id=grant.id) }}">Review {{ grant.application_count }} application{{ '' if grant.application_count == 1 else 's' }}</a>
+            <form method="POST" action="{{ url_for('main.update_funder_grant_status', grant_id=grant.id) }}">
+              <button type="submit" name="action" value="toggle" class="btn btn-sm btn-outline">Close call</button>
+            </form>
+          </div>
+        </article>
+        {% endfor %}
       </div>
-      <fieldset class="funder-grant-form__areas">
-        <legend class="funder-section__hint">Areas this grant funds. Organisations working in these areas see it first.</legend>
-        <div class="funder-interest-grid">
-          {% for value, label in interest_choices %}
-          <label class="funder-interest-chip">
-            <input type="checkbox" name="interest_areas" value="{{ value }}" {% if value in (values.interest_areas or []) %}checked{% endif %}>
-            <span class="funder-interest-chip__mark" aria-hidden="true"></span>
-            <span>{{ label }}</span>
-          </label>
-          {% endfor %}
-        </div>
-      </fieldset>
-      <div class="funder-grant-form__actions">
-        <button type="submit" class="btn btn-primary"><i class="fas fa-paper-plane" aria-hidden="true"></i> Post grant call</button>
-      </div>
-    </form>
+      {% else %}
+      <p class="funder-section__hint">You have no open calls on Kumbu Connect yet.</p>
+      {% endif %}
+    </section>
 
     <section class="funder-section">
       <div class="funder-section__head">
@@ -94,7 +81,7 @@
         <li>
           <div>
             <strong>{{ grant.title }}</strong>
-            <span>{% if grant.amount_label %}{{ grant.amount_label }} · {% endif %}{{ grant.deadline_label }} · {{ grant.region_label }}</span>
+            <span>{% if grant.amount_label %}{{ grant.amount_label }} · {% endif %}{{ grant.deadline_label }} · {{ grant.region_label }}{% if grant.from_file %} · from your form{% endif %}</span>
             <span class="funder-grant-list__status funder-grant-list__status--{{ 'open' if grant.is_open else 'closed' }}">{{ 'Open' if grant.is_open else 'Closed' }}</span>
             <a class="funder-grant-list__apps" href="{{ url_for('main.funder_grant_applications', grant_id=grant.id) }}">
               {{ grant.application_count }} application{{ '' if grant.application_count == 1 else 's' }}{% if grant.new_count %} · <strong>{{ grant.new_count }} new</strong>{% endif %}
@@ -112,14 +99,14 @@
       {% endif %}
     </section>
 
-    <section class="funder-section">
+    <section class="funder-section grant-board__funded">
       <div class="funder-section__head">
         <h2><i class="fas fa-diagram-project" aria-hidden="true"></i> Organisations you have funded</h2>
         <p>Each record draws a line from you to that organisation in the funding network.</p>
       </div>
-      <form method="POST" class="funder-award-form">
+      <form method="POST" class="grant-award-strip">
         <input type="hidden" name="action" value="record_award">
-        <div class="form-group">
+        <div class="form-group form-group--org">
           <label for="award_cbo">Organisation</label>
           <select id="award_cbo" name="cbo_id" required>
             <option value="">Choose an organisation</option>
@@ -128,21 +115,19 @@
             {% endfor %}
           </select>
         </div>
-        <div class="funder-award-form__row">
-          <div class="form-group">
-            <label for="award_amount">Amount</label>
-            <input type="text" inputmode="decimal" id="award_amount" name="amount" placeholder="250,000">
-          </div>
-          <div class="form-group">
-            <label for="award_currency">Currency</label>
-            <select id="award_currency" name="currency">
-              {% for code in ['KES', 'USD', 'EUR', 'GBP'] %}<option value="{{ code }}">{{ code }}</option>{% endfor %}
-            </select>
-          </div>
-          <div class="form-group">
-            <label for="award_year">Year</label>
-            <input type="number" id="award_year" name="award_year" min="1990" max="{{ current_year + 1 }}" value="{{ current_year }}">
-          </div>
+        <div class="form-group">
+          <label for="award_amount">Amount</label>
+          <input type="text" inputmode="decimal" id="award_amount" name="amount" placeholder="250,000">
+        </div>
+        <div class="form-group">
+          <label for="award_currency">Currency</label>
+          <select id="award_currency" name="currency">
+            {% for code in ['KES', 'USD', 'EUR', 'GBP'] %}<option value="{{ code }}">{{ code }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="award_year">Year</label>
+          <input type="number" id="award_year" name="award_year" min="1990" max="{{ current_year + 1 }}" value="{{ current_year }}">
         </div>
         {% if grants %}
         <div class="form-group">
@@ -173,4 +158,417 @@
     </section>
   </div>
 </div>
+
+{% set import_open = values.application_mode == 'uploaded' %}
+{% set hand = {} if import_open else values %}
+{% set manual_open = hand.title or hand.summary or hand.eligibility or hand.questions or hand.amount_min %}
+
+<div class="grant-scrim" id="grantScrim" hidden></div>
+
+<aside class="grant-drawer" id="grantDrawer" {% if not manual_open %}hidden{% endif %} role="dialog" aria-modal="true" aria-labelledby="grantDrawerTitle">
+  <form method="POST" class="grant-drawer__form funder-grant-form" id="grantCallForm">
+    <input type="hidden" name="action" value="post_grant">
+    <input type="hidden" name="application_mode" value="standard">
+    <header class="grant-drawer__head">
+      <div>
+        <h2 id="grantDrawerTitle">Write a grant call</h2>
+        <p>A short call. Organisations still answer the usual project questions, plus any you add.</p>
+      </div>
+      <button type="button" class="grant-drawer__close" id="closeGrantDrawer" aria-label="Close">×</button>
+    </header>
+    <div class="grant-drawer__body">
+      <div class="form-group">
+        <label for="grant_title">Title</label>
+        <input type="text" id="grant_title" name="title" value="{{ hand.title or '' }}" placeholder="Community water points 2027" required maxlength="255">
+      </div>
+      <div class="form-group">
+        <label for="grant_summary">What it funds</label>
+        <textarea id="grant_summary" name="summary" rows="2" required placeholder="Small grants for groups that build or repair water points.">{{ hand.summary or '' }}</textarea>
+      </div>
+      <div class="grant-drawer__pair">
+        <div class="form-group">
+          <label for="grant_amount_min">Smallest award</label>
+          <input type="text" inputmode="decimal" id="grant_amount_min" name="amount_min" value="{{ hand.amount_min or '' }}" placeholder="50,000">
+        </div>
+        <div class="form-group">
+          <label for="grant_amount_max">Largest award</label>
+          <input type="text" inputmode="decimal" id="grant_amount_max" name="amount_max" value="{{ hand.amount_max or '' }}" placeholder="500,000">
+        </div>
+      </div>
+      <div class="grant-drawer__pair">
+        <div class="form-group">
+          <label for="grant_currency">Currency</label>
+          <select id="grant_currency" name="currency">
+            {% for code in ['KES', 'USD', 'EUR', 'GBP'] %}
+            <option value="{{ code }}" {% if (hand.currency or 'KES') == code %}selected{% endif %}>{{ code }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="grant_deadline">Deadline</label>
+          <input type="date" id="grant_deadline" name="deadline" value="{{ hand.deadline or '' }}">
+        </div>
+      </div>
+      <div class="form-group">
+        <label for="grant_regions">Regions</label>
+        <input type="text" id="grant_regions" name="regions" value="{{ hand.regions or '' }}" placeholder="Kisumu, Siaya. Blank means all of Kenya">
+      </div>
+      <div class="form-group">
+        <label for="grant_url">Application link</label>
+        <input type="text" id="grant_url" name="application_url" value="{{ hand.application_url or '' }}" placeholder="https://">
+      </div>
+      <div class="form-group">
+        <label for="grant_eligibility">Who can apply</label>
+        <textarea id="grant_eligibility" name="eligibility" rows="2" placeholder="Registered CBOs with at least one year of activity.">{{ hand.eligibility or '' }}</textarea>
+      </div>
+      <div class="form-group">
+        <label for="grant_questions">Your own questions <span class="funder-section__hint">one per line</span></label>
+        <textarea id="grant_questions" name="questions" rows="3" placeholder="How will the community keep the water point running?">{{ hand.questions or '' }}</textarea>
+      </div>
+      <fieldset class="grant-drawer__areas">
+        <legend>Areas this grant funds</legend>
+        <div class="funder-interest-grid">
+          {% for value, label in interest_choices %}
+          <label class="funder-interest-chip">
+            <input type="checkbox" name="interest_areas" value="{{ value }}" {% if value in (hand.interest_areas or []) %}checked{% endif %}>
+            <span class="funder-interest-chip__mark" aria-hidden="true"></span>
+            <span>{{ label }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </fieldset>
+    </div>
+    <footer class="grant-drawer__foot">
+      <button type="submit" class="btn btn-primary"><i class="fas fa-paper-plane" aria-hidden="true"></i> Post grant call</button>
+    </footer>
+  </form>
+</aside>
+
+<div class="grant-modal" id="grantModal" {% if not import_open %}hidden{% endif %} role="dialog" aria-modal="true" aria-labelledby="grantModalTitle">
+  <form method="POST" class="grant-modal__panel" id="grantImportForm">
+    <input type="hidden" name="action" value="post_grant">
+    <input type="hidden" name="application_mode" id="applicationMode" value="uploaded">
+    <input type="hidden" name="form_filename" id="formFilename" value="{{ values.form_filename or '' }}">
+    <input type="hidden" name="form_storage_json" id="formStorage" value="{{ values.form_storage_json or '' }}">
+    <header class="grant-modal__head">
+      <div>
+        <p class="grant-modal__kicker" id="grantModalFile">{{ values.form_filename or 'Your form' }}</p>
+        <h2 id="grantModalTitle">What organisations will be asked</h2>
+      </div>
+      <button type="button" class="grant-drawer__close" id="closeGrantModal" aria-label="Close">×</button>
+    </header>
+    <div class="grant-modal__body">
+      <div class="grant-modal__facts">
+        <label class="grant-fact">
+          <span>Title</span>
+          <input type="text" id="importTitle" name="title" value="{{ values.title if import_open else '' }}" required maxlength="255">
+        </label>
+        <label class="grant-fact grant-fact--wide">
+          <span>What it funds</span>
+          <textarea id="importSummary" name="summary" rows="2" required>{{ values.summary if import_open else '' }}</textarea>
+        </label>
+        <label class="grant-fact">
+          <span>Smallest award</span>
+          <input type="text" inputmode="decimal" id="importAmountMin" name="amount_min" value="{{ values.amount_min if import_open else '' }}">
+        </label>
+        <label class="grant-fact">
+          <span>Largest award</span>
+          <input type="text" inputmode="decimal" id="importAmountMax" name="amount_max" value="{{ values.amount_max if import_open else '' }}">
+        </label>
+        <label class="grant-fact">
+          <span>Currency</span>
+          <select id="importCurrency" name="currency">
+            {% for code in ['KES', 'USD', 'EUR', 'GBP'] %}
+            <option value="{{ code }}" {% if (values.currency or 'KES') == code %}selected{% endif %}>{{ code }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="grant-fact">
+          <span>Deadline</span>
+          <input type="date" id="importDeadline" name="deadline" value="{{ values.deadline if import_open else '' }}">
+        </label>
+        <label class="grant-fact">
+          <span>Regions</span>
+          <input type="text" id="importRegions" name="regions" value="{{ values.regions if import_open else '' }}">
+        </label>
+        <label class="grant-fact">
+          <span>Who can apply</span>
+          <input type="text" id="importEligibility" name="eligibility" value="{{ values.eligibility if import_open else '' }}">
+        </label>
+      </div>
+      <section class="grant-modal__asks">
+        <div class="grant-parsed__head">
+          <div>
+            <h3>Application fields</h3>
+            <p id="grantParsedCopy">Each box is one question on the application.</p>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline" id="grantAddField"><i class="fas fa-plus" aria-hidden="true"></i> Add a field</button>
+        </div>
+        <ol class="grant-asks" id="grantFieldList">
+          {% if import_open %}
+          {% for field in parsed_fields %}
+          <li class="grant-ask">
+            <input type="hidden" name="field_key" value="{{ field.key }}">
+            <input type="hidden" name="field_hint" value="{{ field.hint }}">
+            <input type="text" class="grant-ask__label" name="field_label" value="{{ field.label }}" maxlength="300" required aria-label="Question">
+            <div class="grant-ask__meta">
+              <select name="field_type" aria-label="Answer type">
+                {% for kind, kind_label in [('short', 'Short answer'), ('long', 'Paragraph'), ('number', 'Number'), ('date', 'Date'), ('yesno', 'Yes or no'), ('choice', 'Choices')] %}
+                <option value="{{ kind }}" {% if field.type == kind %}selected{% endif %}>{{ kind_label }}</option>
+                {% endfor %}
+              </select>
+              <select name="field_required" aria-label="Required">
+                <option value="yes" {% if field.required %}selected{% endif %}>Required</option>
+                <option value="no" {% if not field.required %}selected{% endif %}>Optional</option>
+              </select>
+              <button type="button" class="grant-ask__remove" aria-label="Remove field">×</button>
+            </div>
+            <input type="text" name="field_options" value="{{ field.options | join(', ') }}" placeholder="Choices, separated by commas" aria-label="Choices" {% if field.type != 'choice' %}hidden{% endif %}>
+            <div class="grant-ask__preview" aria-hidden="true"></div>
+          </li>
+          {% endfor %}
+          {% endif %}
+        </ol>
+      </section>
+      <fieldset class="grant-modal__areas">
+        <legend>Areas this grant funds</legend>
+        <div class="funder-interest-grid" id="importInterests">
+          {% for value, label in interest_choices %}
+          <label class="funder-interest-chip">
+            <input type="checkbox" name="interest_areas" value="{{ value }}" {% if import_open and value in (values.interest_areas or []) %}checked{% endif %}>
+            <span class="funder-interest-chip__mark" aria-hidden="true"></span>
+            <span>{{ label }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </fieldset>
+    </div>
+    <footer class="grant-modal__foot">
+      <button type="button" class="btn btn-outline" id="grantParsedClear">Discard</button>
+      <button type="submit" class="btn btn-primary"><i class="fas fa-paper-plane" aria-hidden="true"></i> Post this call</button>
+    </footer>
+  </form>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const drop = document.getElementById('grantDrop');
+  const fileInput = document.getElementById('grantFormFile');
+  const list = document.getElementById('grantFieldList');
+  const status = document.getElementById('grantDropStatus');
+  const drawer = document.getElementById('grantDrawer');
+  const modal = document.getElementById('grantModal');
+  const scrim = document.getElementById('grantScrim');
+  const importForm = document.getElementById('grantImportForm');
+  if (!drop || !fileInput || !list || !drawer || !modal) return;
+
+  const parseUrl = {{ url_for('main.parse_funder_grant_form') | tojson }};
+  const typeLabels = [
+    ['short', 'Short answer'],
+    ['long', 'Paragraph'],
+    ['number', 'Number'],
+    ['date', 'Date'],
+    ['yesno', 'Yes or no'],
+    ['choice', 'Choices'],
+  ];
+
+  function setStatus(text, isError) {
+    status.hidden = !text;
+    status.textContent = text || '';
+    status.classList.toggle('is-error', Boolean(isError));
+  }
+
+  function setOpen(panel, open) {
+    panel.hidden = !open;
+    const anyOpen = !drawer.hidden || !modal.hidden;
+    scrim.hidden = !anyOpen;
+    document.body.classList.toggle('grant-overlay-open', anyOpen);
+  }
+
+  function openDrawer() {
+    setOpen(modal, false);
+    setOpen(drawer, true);
+    document.getElementById('grant_title')?.focus();
+  }
+
+  function openModal() {
+    setOpen(drawer, false);
+    setOpen(modal, true);
+    document.getElementById('importTitle')?.focus();
+  }
+
+  function closeAll() {
+    setOpen(drawer, false);
+    setOpen(modal, false);
+  }
+
+  function paintPreview(row) {
+    const type = row.querySelector('[name="field_type"]').value;
+    const options = row.querySelector('[name="field_options"]');
+    const preview = row.querySelector('.grant-ask__preview');
+    options.hidden = type !== 'choice';
+    if (type === 'long') {
+      preview.innerHTML = '<span class="grant-ask__fake grant-ask__fake--long">Paragraph answer</span>';
+    } else if (type === 'yesno') {
+      preview.innerHTML = '<span class="grant-ask__choice">Yes</span><span class="grant-ask__choice">No</span>';
+    } else if (type === 'choice') {
+      const parts = options.value.split(',').map(part => part.trim()).filter(Boolean);
+      preview.innerHTML = (parts.length ? parts : ['Choice']).map(part => `<span class="grant-ask__choice">${escapeHtml(part)}</span>`).join('');
+    } else if (type === 'number') {
+      preview.innerHTML = '<span class="grant-ask__fake">Number</span>';
+    } else if (type === 'date') {
+      preview.innerHTML = '<span class="grant-ask__fake">Date</span>';
+    } else {
+      preview.innerHTML = '<span class="grant-ask__fake">Short answer</span>';
+    }
+  }
+
+  function optionMarkup(selected) {
+    return typeLabels.map(([value, label]) => `<option value="${value}"${value === selected ? ' selected' : ''}>${label}</option>`).join('');
+  }
+
+  function addField(field) {
+    const row = document.createElement('li');
+    row.className = 'grant-ask';
+    const required = field.required === false ? 'no' : 'yes';
+    row.innerHTML = `
+      <input type="hidden" name="field_key" value="${escapeAttr(field.key || '')}">
+      <input type="hidden" name="field_hint" value="${escapeAttr(field.hint || '')}">
+      <input type="text" class="grant-ask__label" name="field_label" value="${escapeAttr(field.label || '')}" maxlength="300" required aria-label="Question">
+      <div class="grant-ask__meta">
+        <select name="field_type" aria-label="Answer type">${optionMarkup(field.type || 'long')}</select>
+        <select name="field_required" aria-label="Required">
+          <option value="yes"${required === 'yes' ? ' selected' : ''}>Required</option>
+          <option value="no"${required === 'no' ? ' selected' : ''}>Optional</option>
+        </select>
+        <button type="button" class="grant-ask__remove" aria-label="Remove field">×</button>
+      </div>
+      <input type="text" name="field_options" value="${escapeAttr((field.options || []).join(', '))}" placeholder="Choices, separated by commas" aria-label="Choices">
+      <div class="grant-ask__preview" aria-hidden="true"></div>`;
+    list.appendChild(row);
+    paintPreview(row);
+  }
+
+  function escapeAttr(value) {
+    return String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+  }
+
+  function escapeHtml(value) {
+    return escapeAttr(value);
+  }
+
+  function fillImport(data) {
+    const set = (id, value) => {
+      const input = document.getElementById(id);
+      if (input) input.value = value || '';
+    };
+    set('importTitle', data.title);
+    set('importSummary', data.summary);
+    set('importEligibility', data.eligibility);
+    set('importAmountMin', data.amount_min);
+    set('importAmountMax', data.amount_max);
+    set('importRegions', data.regions);
+    set('importDeadline', data.deadline);
+    if (data.currency) {
+      const currency = document.getElementById('importCurrency');
+      if (currency) currency.value = data.currency;
+    }
+    const chosen = new Set(data.interest_areas || []);
+    importForm.querySelectorAll('input[name="interest_areas"]').forEach(box => {
+      box.checked = chosen.has(box.value);
+    });
+    document.getElementById('formFilename').value = data.form_filename || '';
+    document.getElementById('formStorage').value = data.form_storage_json || '';
+    document.getElementById('grantModalFile').textContent = data.form_filename || 'Your form';
+    const copy = document.getElementById('grantParsedCopy');
+    const count = (data.fields || []).length;
+    if (copy) copy.textContent = count === 1 ? '1 question on the application.' : `${count} questions on the application.`;
+  }
+
+  function showParsed(data) {
+    list.innerHTML = '';
+    (data.fields || []).forEach(addField);
+    fillImport(data);
+    fileInput.value = '';
+    setStatus('', false);
+    document.getElementById('grantDropTitle').textContent = 'Drop your grant form';
+    document.getElementById('grantDropCopy').textContent = 'PDF, Word, Excel, or a photo. A window opens with every question we found.';
+    openModal();
+  }
+
+  async function readFile(file) {
+    if (!file) return;
+    drop.classList.add('is-busy');
+    setStatus(`Reading ${file.name}…`, false);
+    const body = new FormData();
+    body.append('grant_form', file);
+    try {
+      const response = await fetch(parseUrl, { method: 'POST', body, headers: { Accept: 'application/json' } });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) {
+        setStatus(data.error || 'That form could not be read.', true);
+        return;
+      }
+      showParsed(data);
+    } catch (error) {
+      setStatus('That form could not be read. Check your connection and try again.', true);
+    } finally {
+      drop.classList.remove('is-busy');
+    }
+  }
+
+  drop.addEventListener('click', event => {
+    if (event.target.closest('button, a, input')) return;
+    fileInput.click();
+  });
+  document.getElementById('grantDropBrowse').addEventListener('click', event => {
+    event.preventDefault();
+    event.stopPropagation();
+    fileInput.click();
+  });
+  fileInput.addEventListener('change', () => readFile(fileInput.files && fileInput.files[0]));
+  ['dragenter', 'dragover'].forEach(name => drop.addEventListener(name, event => {
+    event.preventDefault();
+    drop.classList.add('is-over');
+  }));
+  ['dragleave', 'drop'].forEach(name => drop.addEventListener(name, event => {
+    event.preventDefault();
+    drop.classList.remove('is-over');
+  }));
+  drop.addEventListener('drop', event => {
+    const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+    readFile(file);
+  });
+  list.addEventListener('click', event => {
+    const button = event.target.closest('.grant-ask__remove');
+    if (!button) return;
+    button.closest('li').remove();
+  });
+  list.addEventListener('input', event => {
+    const row = event.target.closest('li');
+    if (row && (event.target.name === 'field_options' || event.target.name === 'field_type')) paintPreview(row);
+  });
+  list.addEventListener('change', event => {
+    const row = event.target.closest('li');
+    if (row) paintPreview(row);
+  });
+  document.getElementById('grantAddField').addEventListener('click', () => {
+    addField({ label: '', type: 'long', required: true, options: [] });
+    list.lastElementChild.querySelector('[name="field_label"]').focus();
+  });
+  document.getElementById('grantParsedClear').addEventListener('click', closeAll);
+  document.getElementById('openGrantDrawer').addEventListener('click', openDrawer);
+  document.getElementById('closeGrantDrawer').addEventListener('click', closeAll);
+  document.getElementById('closeGrantModal').addEventListener('click', closeAll);
+  scrim.addEventListener('click', closeAll);
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape') closeAll();
+  });
+  list.querySelectorAll('.grant-ask').forEach(paintPreview);
+  if (!modal.hidden) openModal();
+  else if (!drawer.hidden) openDrawer();
+})();
+</script>
 {% endblock %}

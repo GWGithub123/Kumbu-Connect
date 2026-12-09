@@ -1,5 +1,9 @@
+import json
 import unittest
+import zipfile
+from io import BytesIO
 
+from webapp.grant_form_parser import parse_grant_form_text, read_grant_form_text
 from webapp.grant_network_service import (
     application_questions,
     fit_label,
@@ -103,10 +107,83 @@ class ApplicationFormTests(unittest.TestCase):
         self.assertTrue(questions[-1]['required'])
         self.assertEqual(sum(1 for q in questions if q['key'].startswith('funder_')), 1)
 
+    def test_an_uploaded_form_replaces_the_standard_questions(self):
+        grant = _Grant(json.dumps([{
+            'key': 'field_legal_name',
+            'label': 'Legal name of your organisation',
+            'type': 'short',
+            'required': True,
+            'hint': '',
+            'options': [],
+        }]))
+        grant.application_mode = 'uploaded'
+        questions = application_questions(grant)
+        self.assertEqual([item['key'] for item in questions], ['field_legal_name'])
+        self.assertEqual(questions[0]['type'], 'short')
+        self.assertEqual(questions[0]['min_length'], 2)
+
     def test_answers_start_from_the_public_profile(self):
         answers = prefill_answers(_Cbo('{"public_sources": {"summary": "KIWA supports widows and orphans."}}'))
         self.assertEqual(answers['summary'], 'KIWA supports widows and orphans.')
         self.assertEqual(answers['need'], 'We work on rural livelihood, youth in Otonglo, Kisumu.')
+
+
+WATER_FORM = """Lake Basin Water Fund
+Community water points 2027
+
+Small grants for community groups that build or repair water points and train local committees to run them.
+
+Award size: KES 50,000 to 500,000
+Deadline: 30 June 2027
+Regions: Kisumu, Siaya
+Who can apply: Registered CBOs with at least one year of activity.
+
+Application questions
+1. What is the legal name of your organisation?
+2. In which county will the water point be built?
+3. How many people will use it each day?
+4. Have you received a grant from us before? Yes / No
+5. Which type of water point are you proposing? Borehole / Spring protection / Rain tank
+6. Describe how the community will keep the water point running after the grant ends.
+"""
+
+
+class GrantFormParseTests(unittest.TestCase):
+    def test_a_written_form_becomes_application_fields(self):
+        parsed = parse_grant_form_text(WATER_FORM, 'community-water-points.docx')
+        self.assertEqual(parsed['title'], 'Community water points 2027')
+        self.assertIn('community groups', parsed['summary'].lower())
+        self.assertEqual(parsed['amount_min'], 50000)
+        self.assertEqual(parsed['amount_max'], 500000)
+        self.assertEqual(parsed['currency'], 'KES')
+        self.assertEqual(parsed['deadline'], '2027-06-30')
+        self.assertEqual(parsed['regions'], ['Kisumu', 'Siaya'])
+        self.assertIn('Registered CBOs', parsed['eligibility'])
+        self.assertIn('water', parsed['interest_areas'])
+        kinds = {field['label']: field['type'] for field in parsed['fields']}
+        self.assertEqual(kinds['What is the legal name of your organisation?'], 'short')
+        self.assertEqual(kinds['How many people will use it each day?'], 'number')
+        self.assertEqual(kinds['Have you received a grant from us before?'], 'yesno')
+        choice = next(field for field in parsed['fields'] if field['type'] == 'choice')
+        self.assertEqual(choice['options'], ['Borehole', 'Spring protection', 'Rain tank'])
+        self.assertTrue(any(field['type'] == 'long' and 'keep the water point' in field['label'] for field in parsed['fields']))
+
+    def test_a_word_file_is_read_as_text(self):
+        xml = (
+            '<?xml version="1.0"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+            '<w:p><w:r><w:t>Community water points 2027</w:t></w:r></w:p>'
+            '<w:p><w:r><w:t>1. What is the legal name of your organisation?</w:t></w:r></w:p>'
+            '</w:body></w:document>'
+        )
+        buffer = BytesIO()
+        with zipfile.ZipFile(buffer, 'w') as archive:
+            archive.writestr('word/document.xml', xml)
+        text, images = read_grant_form_text('call.docx', buffer.getvalue())
+        self.assertEqual(images, [])
+        parsed = parse_grant_form_text(text, 'call.docx')
+        self.assertEqual(parsed['title'], 'Community water points 2027')
+        self.assertEqual(parsed['fields'][0]['label'], 'What is the legal name of your organisation?')
 
 
 if __name__ == '__main__':

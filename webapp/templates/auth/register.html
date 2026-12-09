@@ -42,10 +42,21 @@
         <input type="password" id="password" name="password" required minlength="6" placeholder="min 6 characters">
       </div>
 
-      <!-- CBO-only field -->
-      <div class="form-group cbo-only" id="cboField" style="display:{% if selected_role == 'cbo' %}block{% else %}none{% endif %};">
-        <label for="cbo_name">Organisation Name</label>
-        <input type="text" id="cbo_name" name="cbo_name" value="{{ prefill_cbo_name or '' }}" placeholder="e.g. Busia Community Tool Hub">
+      <p class="auth-callout" id="funderNext" style="display:{% if selected_role == 'cbo' %}none{% else %}block{% endif %};">Next you'll set your organisation, where you fund, grant size, and the interests used to rank community organisations.</p>
+      <div class="cbo-only" id="cboFields" style="display:{% if selected_role == 'cbo' %}block{% else %}none{% endif %};">
+        <p class="auth-callout">Your name, location, and areas of operation are saved on the organisation profile. Next you'll see three grants that fit that work.</p>
+        <div class="form-group">
+          <label for="cbo_name">Organisation Name</label>
+          <input type="text" id="cbo_name" name="cbo_name" value="{{ prefill_cbo_name or '' }}" placeholder="e.g. Busia Community Tool Hub"{% if selected_role == 'cbo' %} required{% endif %}>
+        </div>
+        <div class="form-group">
+          <label for="cbo_location">Location</label>
+          <input type="text" id="cbo_location" name="cbo_location" value="{{ prefill_cbo_location or '' }}" placeholder="e.g. Otonglo, Kisumu County"{% if selected_role == 'cbo' %} required{% endif %}>
+        </div>
+        <div class="form-group">
+          <label for="cbo_areas">Areas of operation</label>
+          <textarea id="cbo_areas" name="cbo_areas" rows="3" placeholder="e.g. girls' education, clean water, and youth farming"{% if selected_role == 'cbo' %} required{% endif %}>{{ prefill_cbo_areas or '' }}</textarea>
+        </div>
       </div>
 
       <button type="submit" class="btn btn-primary btn-block">
@@ -57,7 +68,7 @@
         <i class="fab fa-google"></i> Create Account With Google
       </button>
       <div class="auth-callout" style="margin-top:0.75rem;">
-        Google registration uses the selected role. For CBO registration, enter the organisation name before continuing.
+        Google registration uses the selected role. A CBO needs an organisation name, location, and areas of operation first. A funder fills in organisation and interests on the next screen.
       </div>
       {% elif google_user and google_user.error %}
       <div class="auth-callout auth-callout--error" style="margin-top:1rem;">
@@ -83,7 +94,12 @@ document.querySelectorAll('.role-btn').forEach(btn => {
     btn.classList.add('active');
     const role = btn.dataset.role;
     document.getElementById('roleInput').value = role;
-    document.getElementById('cboField').style.display = role === 'cbo' ? 'block' : 'none';
+    document.getElementById('funderNext').style.display = role === 'funder' ? 'block' : 'none';
+    const cboFields = document.getElementById('cboFields');
+    cboFields.style.display = role === 'cbo' ? 'block' : 'none';
+    cboFields.querySelectorAll('input, textarea').forEach(field => {
+      field.required = role === 'cbo';
+    });
   });
 });
 </script>

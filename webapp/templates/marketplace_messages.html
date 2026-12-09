@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Messages — Kumbu Connect{% endblock %}
 {% from "_contact_macros.html" import render_contact_messages, render_funder_contact_form %}
+{% from "_cbo_card_macros.html" import render_cbo_card %}
 
 {% block content %}
 <div class="container container--browse funder-workspace">
@@ -8,14 +9,16 @@
     <div>
       <p class="funder-workspace-hero__eyebrow">Funder inbox</p>
       <h1>Messages</h1>
-      <p>Follow-ups with organisations, in one place.</p>
+      <p>Conversations and the organisations you saved, in one place.</p>
     </div>
     <div class="funder-workspace-hero__actions">
-      <span class="funder-workspace-hero__count">{{ message_threads|length }} open</span>
+      <a href="#messages" class="funder-workspace-hero__count">{{ message_threads|length }} open</a>
+      <a href="#saved" class="funder-workspace-hero__count">{{ saved_cards|length }} saved</a>
       <a href="{{ url_for('main.marketplace') }}" class="btn btn-outline">Marketplace</a>
-      <a href="{{ url_for('main.saved_cbos') }}" class="btn btn-primary">Saved CBOs</a>
     </div>
   </section>
+
+  <section class="inbox-section" id="messages" aria-label="Messages">
 
   <section class="funder-workspace-empty" {% if message_threads %}hidden{% endif %}>
     <h2>No conversations yet</h2>
@@ -99,6 +102,24 @@
     {% endif %}
   </div>
   {% endif %}
+  </section>
+
+  <section class="inbox-section" id="saved" aria-labelledby="inbox-saved-title">
+    <header class="inbox-section__head">
+      <h2 id="inbox-saved-title">Saved CBOs</h2>
+      <span class="inbox-section__count">{{ saved_cards|length }} saved</span>
+    </header>
+    <div class="funder-workspace-empty saved-cbo-empty" data-saved-cbo-empty-state {% if saved_cards %}hidden{% endif %}>
+      <h2>No saved CBOs yet</h2>
+      <p>Save organisations from the marketplace or a profile. They stay on this page with your messages.</p>
+      <a href="{{ url_for('main.marketplace') }}" class="btn btn-primary">Explore Marketplace</a>
+    </div>
+    <div class="saved-cbo-grid" data-saved-cbo-list {% if not saved_cards %}hidden{% endif %}>
+      {% for item in saved_cards %}
+        {{ render_cbo_card(item, false) }}
+      {% endfor %}
+    </div>
+  </section>
 </div>
 {% endblock %}
 
@@ -112,5 +133,64 @@
       }
     });
   });
+
+  (function () {
+    function detachContactModals() {
+      document.querySelectorAll('[data-contact-modal-root]').forEach(function (modal) {
+        if (modal.dataset.detachedToBody === 'true') return;
+        document.body.appendChild(modal);
+        modal.dataset.detachedToBody = 'true';
+      });
+    }
+    function setContactModalExpanded(modalId, expanded) {
+      document.querySelectorAll('[data-contact-modal-open="' + modalId + '"]').forEach(function (button) {
+        button.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      });
+    }
+    function openContactModal(modalId) {
+      detachContactModals();
+      var modal = document.getElementById(modalId);
+      if (!modal) return;
+      modal.hidden = false;
+      document.body.classList.add('modal-open');
+      setContactModalExpanded(modalId, true);
+      var firstField = modal.querySelector('textarea, input, button');
+      if (firstField) window.setTimeout(function () { firstField.focus({ preventScroll: true }); }, 0);
+    }
+    function closeContactModal(modal) {
+      if (!modal) return;
+      modal.hidden = true;
+      if (modal.id) {
+        setContactModalExpanded(modal.id, false);
+        var opener = document.querySelector('[data-contact-modal-open="' + modal.id + '"]');
+        if (opener) opener.focus({ preventScroll: true });
+      }
+      if (!document.querySelector('[data-contact-modal-root]:not([hidden])')) {
+        document.body.classList.remove('modal-open');
+      }
+    }
+    document.addEventListener('click', function (event) {
+      var openTrigger = event.target.closest('[data-contact-modal-open]');
+      if (openTrigger) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (openTrigger.dataset.contactModalOpen) openContactModal(openTrigger.dataset.contactModalOpen);
+        return;
+      }
+      var closeTrigger = event.target.closest('[data-contact-modal-close]');
+      if (closeTrigger) closeContactModal(closeTrigger.closest('[data-contact-modal-root]'));
+    });
+    document.addEventListener('keydown', function (event) {
+      if (event.key !== 'Escape') return;
+      closeContactModal(document.querySelector('[data-contact-modal-root]:not([hidden])'));
+    });
+    detachContactModals();
+    var rawHash = String(window.location.hash || '').trim();
+    if (rawHash && rawHash !== '#') {
+      var target = document.getElementById(rawHash.slice(1));
+      var trigger = target && (target.matches('[data-contact-modal-open]') ? target : target.querySelector('[data-contact-modal-open]'));
+      if (trigger && trigger.dataset.contactModalOpen) openContactModal(trigger.dataset.contactModalOpen);
+    }
+  }());
 </script>
 {% endblock %}

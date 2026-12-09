@@ -54,6 +54,7 @@ def create_app() -> Flask:
     os.makedirs(app.config['GOOGLE_FORM_UPLOAD_DIR'], exist_ok=True)
     os.makedirs(app.config['FUNDING_AUDIT_UPLOAD_DIR'], exist_ok=True)
     os.makedirs(app.config['CONTACT_UPLOAD_DIR'], exist_ok=True)
+    os.makedirs(app.config['GRANT_FORM_UPLOAD_DIR'], exist_ok=True)
     os.makedirs(app.config['PROGRAM_PHOTO_UPLOAD_DIR'], exist_ok=True)
 
     db.init_app(app)
@@ -156,6 +157,9 @@ def _ensure_runtime_schema() -> None:
         },
         'grant_opportunities': {
             'questions_json': "ALTER TABLE grant_opportunities ADD COLUMN questions_json TEXT DEFAULT '[]'",
+            'application_mode': "ALTER TABLE grant_opportunities ADD COLUMN application_mode VARCHAR(20) NOT NULL DEFAULT 'standard'",
+            'form_filename': "ALTER TABLE grant_opportunities ADD COLUMN form_filename VARCHAR(255) DEFAULT ''",
+            'form_storage_json': "ALTER TABLE grant_opportunities ADD COLUMN form_storage_json TEXT DEFAULT '{}'",
         },
     }
 

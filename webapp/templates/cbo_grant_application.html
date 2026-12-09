@@ -3,7 +3,7 @@
 
 {% block content %}
 <div class="container container--browse grant-apply-page">
-  <a class="grant-apply__back" href="{{ url_for('main.cbo_grant_feed') }}"><i class="fas fa-arrow-left" aria-hidden="true"></i> All grants</a>
+  <a class="grant-apply__back" href="{{ url_for('main.cbo_welcome') if from_welcome else url_for('main.cbo_grant_feed') }}"><i class="fas fa-arrow-left" aria-hidden="true"></i> {{ 'Your starting grants' if from_welcome else 'All grants' }}</a>
 
   <div class="grant-apply">
     <aside class="grant-apply__brief">
@@ -49,9 +49,13 @@
         <h2>Sent to {{ grant.funder_name }}</h2>
         {% if application.project_title %}<p class="grant-sent__project">{{ application.project_title }}{% if application.amount_label %} · {{ application.amount_label }}{% endif %}</p>{% endif %}
         <p>{% if funder_on_platform %}{{ grant.funder_name }} can read it in Kumbu Connect. You can open it again any time from Your applications.{% else %}{{ grant.funder_name }} reviews applications outside Kumbu, so a reply may come by phone or email. A copy stays here for you.{% endif %}</p>
+        {% if profile_parsed %}
+        <p>What you wrote was read onto your profile, including the program, who it reaches, and how the money would be spent.</p>
+        {% endif %}
         <div class="grant-sent__actions">
           <a class="grant-draft__review" href="#grantSentBody">Read what you sent</a>
-          <a class="btn btn-outline" href="{{ url_for('main.cbo_applications') }}">Your applications</a>
+          {% if profile_parsed %}<a class="btn btn-outline" href="{{ url_for('main.cbo_dashboard') }}">See it on your profile</a>{% endif %}
+          <a class="btn btn-outline" href="{{ url_for('main.cbo_grant_feed') }}">Grant page</a>
         </div>
       </section>
       {% endif %}
@@ -75,6 +79,7 @@
 
       {% if application.editable %}
       <form method="POST" enctype="multipart/form-data" class="grant-apply__form" id="grantApplyForm">
+        {% if from_welcome %}<input type="hidden" name="from_welcome" value="1">{% endif %}
         {% if not application.id %}
         <div class="grant-draft-start" id="grantDraftStart">
           <div class="grant-draft-start__copy">
@@ -138,8 +143,31 @@
             <legend>{{ question.label }}</legend>
             <label class="grant-apply__field">
               <span>{% if question.required %}<em>Required</em>{% else %}Optional{% endif %}</span>
-              <small>{{ question.hint }}</small>
-              <textarea name="answer_{{ question.key }}" rows="5" maxlength="4000" data-autosize data-fill="answer_{{ question.key }}">{{ application.answers.get(question.key, '') }}</textarea>
+              {% if question.hint %}<small>{{ question.hint }}</small>{% endif %}
+              {% set saved = application.answers.get(question.key, '') %}
+              {% if question.type == 'choice' %}
+              <select name="answer_{{ question.key }}" data-fill="answer_{{ question.key }}" data-question="1" data-required="{{ 1 if question.required else 0 }}" data-min="{{ question.min_length or 1 }}">
+                <option value="">Choose one</option>
+                {% for option in question.options %}
+                <option value="{{ option }}" {% if saved == option %}selected{% endif %}>{{ option }}</option>
+                {% endfor %}
+                {% if saved and saved not in question.options %}<option value="{{ saved }}" selected>{{ saved }}</option>{% endif %}
+              </select>
+              {% elif question.type == 'yesno' %}
+              <select name="answer_{{ question.key }}" data-fill="answer_{{ question.key }}" data-question="1" data-required="{{ 1 if question.required else 0 }}" data-min="1">
+                <option value="">Choose one</option>
+                <option value="Yes" {% if saved == 'Yes' %}selected{% endif %}>Yes</option>
+                <option value="No" {% if saved == 'No' %}selected{% endif %}>No</option>
+              </select>
+              {% elif question.type == 'date' %}
+              <input type="date" name="answer_{{ question.key }}" value="{{ saved if saved and saved|length == 10 else '' }}" data-fill="answer_{{ question.key }}" data-question="1" data-required="{{ 1 if question.required else 0 }}" data-min="1">
+              {% elif question.type == 'number' %}
+              <input type="text" inputmode="decimal" name="answer_{{ question.key }}" value="{{ saved }}" data-fill="answer_{{ question.key }}" data-question="1" data-required="{{ 1 if question.required else 0 }}" data-min="1">
+              {% elif question.type == 'short' %}
+              <input type="text" name="answer_{{ question.key }}" value="{{ saved }}" maxlength="4000" data-fill="answer_{{ question.key }}" data-question="1" data-required="{{ 1 if question.required else 0 }}" data-min="{{ question.min_length or 2 }}">
+              {% else %}
+              <textarea name="answer_{{ question.key }}" rows="5" maxlength="4000" data-autosize data-fill="answer_{{ question.key }}" data-question="1" data-required="{{ 1 if question.required else 0 }}" data-min="{{ question.min_length or 20 }}">{{ saved }}</textarea>
+              {% endif %}
             </label>
           </fieldset>
           {% endfor %}
@@ -273,9 +301,9 @@
       ? `{{ grant.currency }} ${amountNumber.toLocaleString('en-US', { maximumFractionDigits: 0 })}`
       : amount;
     rows.push(['Amount requested', amountLabel || '—']);
-    form.querySelectorAll('textarea[data-fill]').forEach(area => {
-      const legend = area.closest('fieldset')?.querySelector('legend')?.textContent || 'Answer';
-      rows.push([legend, area.value.trim() || '—']);
+    form.querySelectorAll('[data-question]').forEach(field => {
+      const legend = field.closest('fieldset')?.querySelector('legend')?.textContent || 'Answer';
+      rows.push([legend, field.value.trim() || '—']);
     });
     const contact = [form.contact_name.value, form.contact_phone.value, form.contact_email.value].filter(Boolean).join(' · ');
     rows.push(['Contact', contact || '—']);
@@ -290,10 +318,10 @@
     const stage = stages[index];
     const title = stage.querySelector('[name="project_title"]');
     const amount = stage.querySelector('[name="amount_requested"]');
-    const area = stage.querySelector('textarea');
+    const field = stage.querySelector('[data-question]');
     if (title && title.value.trim().length < 4) return title;
     if (amount && !amount.value.trim()) return amount;
-    if (area && area.closest('label')?.querySelector('em') && area.value.trim().length < 20) return area;
+    if (field && field.dataset.required === '1' && field.value.trim().length < Number(field.dataset.min || '1')) return field;
     return null;
   }
 
@@ -312,7 +340,20 @@
     dirty = true;
     event.target.classList?.remove('is-invalid');
   });
-  form.addEventListener('submit', () => { dirty = false; });
+  form.addEventListener('submit', event => {
+    dirty = false;
+    const submitter = event.submitter;
+    if (!submitter || submitter.value !== 'submit') return;
+    if (form.dataset.sending === '1') {
+      event.preventDefault();
+      return;
+    }
+    form.dataset.sending = '1';
+    window.setTimeout(() => {
+      submitter.disabled = true;
+      submitter.textContent = 'Sending…';
+    }, 0);
+  });
   window.addEventListener('beforeunload', event => {
     if (dirty && !filling) {
       event.preventDefault();
@@ -337,6 +378,15 @@
 
   async function typeInto(field, value) {
     const text = value == null ? '' : String(value);
+    if (field.tagName === 'SELECT') {
+      const match = [...field.options].find(option => option.value === text);
+      field.value = match ? match.value : '';
+      return;
+    }
+    if (field.type === 'date') {
+      field.value = /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : '';
+      return;
+    }
     field.value = '';
     field.classList.add('is-typing');
     const step = Math.max(1, Math.ceil(text.length / 28));

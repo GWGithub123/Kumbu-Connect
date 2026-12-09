@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections import defaultdict
 from datetime import date, datetime
@@ -10,6 +11,12 @@ from .funder_personalization_service import (
     infer_cbo_interest_tags,
     interest_choice_values,
     interest_label,
+)
+from .grant_form_parser import (
+    GrantFormReadError,
+    normalize_question,
+    owned_form_storage,
+    questions_from_post,
 )
 from .models import (
     CBO,
@@ -145,6 +152,11 @@ def _split_regions(raw) -> list[str]:
     return regions[:12]
 
 
+def _clean_form_filename(raw) -> str:
+    name = os.path.basename(str(raw or '')).replace('\x00', '').strip()
+    return name[:180]
+
+
 def save_grant_opportunity(funder_user: User, form: dict, grant: GrantOpportunity | None = None) -> GrantOpportunity:
     title = str(form.get('title') or '').strip()
     summary = str(form.get('summary') or '').strip()
@@ -169,8 +181,20 @@ def save_grant_opportunity(funder_user: User, form: dict, grant: GrantOpportunit
     grant.eligibility = str(form.get('eligibility') or '').strip()[:2000]
     grant.interest_areas_json = json.dumps(interests)
     grant.regions_json = json.dumps(_split_regions(form.get('regions')))
-    questions = [line.strip()[:300] for line in str(form.get('questions') or '').splitlines() if line.strip()]
-    grant.questions_json = json.dumps(questions[:8])
+    try:
+        mode, questions = questions_from_post(form)
+    except GrantFormReadError as exc:
+        raise GrantInputError(str(exc)) from exc
+    grant.application_mode = mode
+    grant.questions_json = json.dumps(questions)
+    if mode == 'uploaded':
+        grant.form_filename = _clean_form_filename(form.get('form_filename'))
+        stored = owned_form_storage(funder_user.id, form.get('form_storage_json'))
+        if stored:
+            grant.form_storage_json = json.dumps(stored)
+    else:
+        grant.form_filename = ''
+        grant.form_storage_json = '{}'
     grant.amount_min = amount_min
     grant.amount_max = amount_max
     grant.currency = (str(form.get('currency') or 'KES').strip().upper() or 'KES')[:12]
@@ -256,21 +280,66 @@ def serialize_grant(grant: GrantOpportunity, today: date | None = None) -> dict:
         'status': grant.status,
         'application_url': grant.application_url or '',
         'posted_label': grant.created_at.strftime('%b %-d, %Y') if grant.created_at else '',
-        'question_labels': [label for _key, label, _hint, _required in STANDARD_QUESTIONS] + [
-            str(text).strip() for text in _as_list(getattr(grant, 'questions_json', '[]')) if str(text).strip()
-        ],
+        'question_labels': [question['label'] for question in application_questions(grant)],
+        'from_file': (getattr(grant, 'application_mode', '') or '') == 'uploaded',
+        'form_filename': getattr(grant, 'form_filename', '') or '',
     }
 
 
-def application_questions(grant: GrantOpportunity) -> list[dict]:
-    questions = [
-        {'key': key, 'label': label, 'hint': hint, 'required': required}
+def _standard_question_dicts() -> list[dict]:
+    return [
+        {
+            'key': key,
+            'label': label,
+            'hint': hint,
+            'required': required,
+            'type': 'long',
+            'options': [],
+            'min_length': MIN_ANSWER_LENGTH,
+        }
         for key, label, hint, required in STANDARD_QUESTIONS
     ]
-    for index, text in enumerate(_as_list(getattr(grant, 'questions_json', '[]')), start=1):
-        if str(text).strip():
-            questions.append({'key': f'funder_{index}', 'label': str(text).strip(), 'hint': f'Asked by {funder_display_name(grant.funder, grant.funder_name)}.', 'required': True})
+
+
+def _custom_question_dicts(grant: GrantOpportunity) -> list[dict]:
+    stored = _as_list(getattr(grant, 'questions_json', '[]'))
+    questions = []
+    used = set()
+    funder_name = funder_display_name(getattr(grant, 'funder', None), getattr(grant, 'funder_name', ''))
+    for index, item in enumerate(stored, start=1):
+        if isinstance(item, str):
+            text = item.strip()
+            if not text:
+                continue
+            key = f'funder_{index}'
+            used.add(key)
+            questions.append({
+                'key': key,
+                'label': text[:300],
+                'hint': f'Asked by {funder_name}.',
+                'required': True,
+                'type': 'long',
+                'options': [],
+                'min_length': MIN_ANSWER_LENGTH,
+            })
+            continue
+        field = normalize_question(item, used)
+        if field:
+            questions.append(field)
     return questions
+
+
+def application_questions(grant: GrantOpportunity) -> list[dict]:
+    custom = _custom_question_dicts(grant)
+    if (getattr(grant, 'application_mode', None) or 'standard') == 'uploaded' and custom:
+        return custom
+    return _standard_question_dicts() + custom
+
+
+def answer_is_complete(question: dict, answer: str) -> bool:
+    if not question.get('required', True):
+        return True
+    return len(str(answer or '').strip()) >= int(question.get('min_length') or MIN_ANSWER_LENGTH)
 
 
 def grant_profile_packet(cbo: CBO) -> dict:
@@ -400,7 +469,12 @@ def _local_grant_draft(cbo: CBO, grant: GrantOpportunity, questions: list[dict],
         'measure': ('We will track ' + '; '.join(impacts[:2]) + ', and share that with the funder.') if impacts else 'We will count who took part and what changed, and share that with the funder.',
     }
     for question in questions:
-        answers.setdefault(question['key'], '')
+        if answers.get(question['key']):
+            continue
+        if question.get('type', 'long') == 'long':
+            answers[question['key']] = summary
+        else:
+            answers[question['key']] = ''
     title = packet.get('name') or getattr(cbo, 'name', '') or 'Our project'
     if packet.get('focus'):
         title = f'{packet["focus"].split(",")[0].strip()} in {place}' if place else packet['focus'].split(',')[0].strip()
@@ -589,7 +663,7 @@ def save_application(application: GrantApplication, grant: GrantOpportunity, for
         db.session.commit()
         missing = [
             question['label'] for question in questions
-            if question['required'] and len(answers.get(question['key'], '')) < MIN_ANSWER_LENGTH
+            if not answer_is_complete(question, answers.get(question['key'], ''))
         ]
         if len(application.project_title) < 4:
             missing.insert(0, 'Project name')
@@ -839,6 +913,103 @@ def build_cbo_grant_feed(cbo: CBO, today: date | None = None) -> dict:
         'cbo_tag_labels': [interest_label(tag) for tag in cbo_tags if tag in set(interest_choice_values())],
         'open_count': len(open_grants),
     }
+
+
+_WELCOME_STOPWORDS = {
+    'and', 'the', 'for', 'with', 'from', 'that', 'this', 'your', 'into', 'over',
+    'area', 'areas', 'operation', 'operations', 'community', 'based',
+}
+
+
+def rank_welcome_grants(
+    grants: list[dict],
+    cbo_tags: list[str],
+    place_blob: str,
+    focus_text: str = '',
+    limit: int = 3,
+) -> list[dict]:
+    """Pick the open calls closest to a new CBO's location and areas of operation.
+
+    A region limit is a strong signal here, not a reason to hide the call. A
+    brand-new organisation should still see three grants, with the closest ones first.
+    """
+    focus_terms = [
+        term for term in re.split(r'[^a-z0-9]+', str(focus_text or '').lower())
+        if len(term) >= 4 and term not in _WELCOME_STOPWORDS
+    ]
+    ranked = []
+    for grant in grants:
+        regions = grant.get('regions') or []
+        in_region = region_matches(regions, place_blob) if regions else False
+        interests = grant.get('interest_areas') or []
+        overlap = [item for item in interests if item in cbo_tags]
+        blob = ' '.join([
+            str(grant.get('title') or ''),
+            str(grant.get('summary') or ''),
+            str(grant.get('eligibility') or ''),
+            ' '.join(grant.get('interest_labels') or []),
+        ]).lower()
+        word_hits = [term for term in focus_terms if re.search(r'\b' + re.escape(term), blob)]
+
+        score = 0
+        reasons = []
+        if in_region:
+            score += 60
+            reasons.append('Open to organisations in ' + ', '.join(regions[:3]))
+        elif not regions:
+            score += 18
+            reasons.append('Open to organisations anywhere in Kenya')
+        if overlap:
+            score += 40 + 12 * (len(overlap) - 1)
+            reasons.append('Matches your work in ' + ' and '.join(interest_label(item) for item in overlap[:3]))
+        elif not interests:
+            score += 10
+            reasons.append('Open to any kind of community work')
+        if word_hits:
+            score += min(24, 6 * len(word_hits))
+            if not overlap:
+                reasons.append('Mentions ' + ' and '.join(word_hits[:3]))
+        item = dict(grant)
+        item['fit_score'] = score
+        item['fit_reasons'] = reasons
+        item['welcome_match'] = bool(in_region or overlap or word_hits)
+        ranked.append(item)
+    ranked.sort(key=lambda item: (-item['fit_score'], item.get('deadline') or '9999', item.get('title') or ''))
+    return ranked[:limit]
+
+
+def welcome_grants_for_cbo(cbo: CBO, limit: int = 3, today: date | None = None) -> list[dict]:
+    today = today or date.today()
+    profile = _safe_profile(cbo)
+    tags = infer_cbo_interest_tags(cbo, profile)
+    place = _cbo_place_blob(cbo, profile)
+    focus = str(profile.get('focus_areas') or cbo.focus_areas or '')
+    open_grants = [
+        serialize_grant(grant, today)
+        for grant in GrantOpportunity.query.order_by(GrantOpportunity.deadline.asc()).all()
+        if grant_is_open(grant, today)
+    ]
+    return rank_welcome_grants(open_grants, tags, place, focus, limit=limit)
+
+
+def grant_application_document(cbo: CBO, grant: GrantOpportunity, application: GrantApplication) -> str:
+    """The finished application as prose, so the narrative parser can read it."""
+    answers = application_answers(application)
+    lines = [
+        f'Grant application for {grant.title}',
+        f'Funder: {funder_display_name(grant.funder, grant.funder_name)}',
+        f'Organisation: {cbo.name}',
+        f'Location: {cbo.location or ""}',
+        f'Areas of operation: {cbo.focus_areas or ""}',
+        f'Project: {application.project_title or ""}',
+        f'Amount requested: {format_money(application.amount_requested, application.currency) if application.amount_requested else ""}',
+        f'Contact: {application.contact_name or ""}',
+    ]
+    for question in application_questions(grant):
+        answer = str(answers.get(question['key']) or '').strip()
+        if answer:
+            lines.append(f'{question["label"]}\n{answer}')
+    return '\n\n'.join(line for line in lines if str(line).strip())
 
 
 def search_grants(cbo: CBO, query: str, today: date | None = None) -> list[dict]:

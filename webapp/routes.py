@@ -126,6 +126,8 @@ from .grant_network_service import (
     format_money,
     funder_key,
     get_or_start_application,
+    grant_application_document,
+    welcome_grants_for_cbo,
     record_grant_award,
     save_application,
     save_grant_opportunity,
@@ -133,6 +135,12 @@ from .grant_network_service import (
     serialize_application,
     serialize_grant,
     withdraw_application,
+)
+from .grant_form_parser import (
+    GrantFormReadError,
+    fields_from_post,
+    ingest_uploaded_grant_form,
+    public_parse,
 )
 from .funder_alert_service import (
     _serialize_comment,
@@ -708,13 +716,9 @@ def _marketplace_events(args):
     )}
 
 
-@main_bp.route('/saved-cbos')
-@login_required
-def saved_cbos():
-    _require_funder()
-
-    saved_entries = SavedCBO.query.filter_by(user_id=current_user.id).order_by(SavedCBO.created_at.desc()).all()
-    thread_lookup = _contact_threads_for_funder_by_cbo(current_user)
+def _saved_cbo_cards_for_user(user) -> list[dict]:
+    saved_entries = SavedCBO.query.filter_by(user_id=user.id).order_by(SavedCBO.created_at.desc()).all()
+    thread_lookup = _contact_threads_for_funder_by_cbo(user)
     saved_cards = []
     for saved_entry in saved_entries:
         cbo = saved_entry.cbo
@@ -752,11 +756,64 @@ def saved_cbos():
             'ai_match': None,
             'can_save_by_viewer': True,
             'saved_by_viewer': True,
-            'contact_thread': _serialize_contact_thread(contact_thread, current_user=current_user),
+            'contact_thread': _serialize_contact_thread(contact_thread, current_user=user),
             'contact_post_url': url_for('main.send_cbo_contact_message', slug=cbo.slug),
         })
+    return saved_cards
 
-    return render_template('saved_cbos.html', saved_cards=saved_cards)
+
+@main_bp.route('/saved-cbos')
+@login_required
+def saved_cbos():
+    _require_funder()
+    return redirect(url_for('main.marketplace_messages', _anchor='saved'))
+
+
+def _funder_profile_form_payload() -> dict:
+    return {
+        'organization_name': request.form.get('organization_name'),
+        'contact_email': request.form.get('contact_email'),
+        'website': request.form.get('website'),
+        'country_region': request.form.get('country_region'),
+        'about_text': request.form.get('about_text'),
+        'interest_areas': request.form.getlist('interest_areas'),
+        'interest_themes': request.form.get('interest_themes'),
+        'priority_populations': request.form.getlist('priority_populations'),
+        'priority_outcomes': request.form.getlist('priority_outcomes'),
+        'evidence_needed': request.form.get('evidence_needed'),
+        'geographic_focus': request.form.get('geographic_focus'),
+        'grant_size_min': request.form.get('grant_size_min'),
+        'grant_size_max': request.form.get('grant_size_max'),
+        'grant_currency': request.form.get('grant_currency'),
+    }
+
+
+def _render_funder_profile_form(template: str):
+    return render_template(
+        template,
+        profile=serialize_funder_profile(ensure_funder_profile(current_user)),
+        interest_choices=FUNDER_INTEREST_CHOICES,
+        population_choices=FUNDER_POPULATION_CHOICES,
+        outcome_choices=FUNDER_OUTCOME_CHOICES,
+    )
+
+
+@main_bp.route('/funder/welcome', methods=['GET', 'POST'])
+@login_required
+def funder_welcome():
+    """Second step of funder signup: organisation, places, grant size, and interests."""
+    _require_funder()
+    ensure_funder_profile(current_user)
+    if request.method == 'POST':
+        try:
+            update_funder_profile(current_user, _funder_profile_form_payload())
+        except ValueError as exc:
+            db.session.rollback()
+            flash(str(exc), 'danger')
+            return _render_funder_profile_form('funder_welcome.html')
+        flash('Your funder profile is saved. Marketplace ranking and match notes now use these interests.', 'success')
+        return redirect(url_for('main.marketplace'))
+    return _render_funder_profile_form('funder_welcome.html')
 
 
 @main_bp.route('/funder/profile', methods=['GET', 'POST'])
@@ -766,32 +823,11 @@ def funder_profile():
     profile = ensure_funder_profile(current_user)
     if request.method == 'POST':
         try:
-            update_funder_profile(current_user, {
-            'organization_name': request.form.get('organization_name'),
-            'contact_email': request.form.get('contact_email'),
-            'website': request.form.get('website'),
-            'country_region': request.form.get('country_region'),
-            'about_text': request.form.get('about_text'),
-            'interest_areas': request.form.getlist('interest_areas'),
-            'interest_themes': request.form.get('interest_themes'),
-            'priority_populations': request.form.getlist('priority_populations'),
-            'priority_outcomes': request.form.getlist('priority_outcomes'),
-            'evidence_needed': request.form.get('evidence_needed'),
-            'geographic_focus': request.form.get('geographic_focus'),
-            'grant_size_min': request.form.get('grant_size_min'),
-            'grant_size_max': request.form.get('grant_size_max'),
-            'grant_currency': request.form.get('grant_currency'),
-        })
+            update_funder_profile(current_user, _funder_profile_form_payload())
         except ValueError as exc:
             db.session.rollback()
             flash(str(exc), 'danger')
-            return render_template(
-                'funder_profile.html',
-                profile=serialize_funder_profile(ensure_funder_profile(current_user)),
-                interest_choices=FUNDER_INTEREST_CHOICES,
-                population_choices=FUNDER_POPULATION_CHOICES,
-                outcome_choices=FUNDER_OUTCOME_CHOICES,
-            )
+            return _render_funder_profile_form('funder_profile.html')
         flash('Your funder profile is saved. Interest alerts go to your preferred contact email when you set one, and otherwise to your login email.', 'success')
         next_url = request.form.get('next') or url_for('main.marketplace')
         return redirect(next_url)
@@ -943,6 +979,31 @@ def cbo_grant_feed():
     return _render_cbo_board(cbo, stage='web' if query else 'map', grant_query=query)
 
 
+@main_bp.route('/welcome')
+@login_required
+def cbo_welcome():
+    if not (current_user.has_role('cbo') and current_user.cbo_id):
+        return redirect(url_for('main.marketplace'))
+    cbo = db.session.get(CBO, current_user.cbo_id)
+    if cbo is None:
+        abort(404)
+    profile = _safe_json(cbo.ai_profile_json) or {}
+    return render_template(
+        'cbo_welcome.html',
+        cbo=cbo,
+        profile=profile,
+        grants=welcome_grants_for_cbo(cbo, limit=3),
+    )
+
+
+@main_bp.route('/welcome/skip', methods=['POST'])
+@login_required
+def cbo_welcome_skip():
+    if not (current_user.has_role('cbo') and current_user.cbo_id):
+        abort(403)
+    return redirect(url_for('main.cbo_grant_feed'))
+
+
 @main_bp.route('/cbo-grants/<int:grant_id>/message', methods=['POST'])
 @login_required
 def message_grant_funder(grant_id):
@@ -997,6 +1058,7 @@ def cbo_grant_application(grant_id):
         abort(404)
     application = get_or_start_application(grant, cbo, current_user)
     form_values = None
+    from_welcome = request.args.get('welcome') == '1' or request.form.get('from_welcome') == '1'
 
     if request.method == 'POST':
         action = request.form.get('action') or 'save'
@@ -1019,6 +1081,13 @@ def cbo_grant_application(grant_id):
                 application.attachment_mime_type = stored.get('mime_type', mime_type)
                 application.attachment_storage_json = json.dumps(stored)
             submitting = action == 'submit'
+            if submitting and application.id and application.status != GrantApplication.STATUS_DRAFT:
+                return redirect(url_for(
+                    'main.cbo_grant_application',
+                    grant_id=grant.id,
+                    sent=1,
+                    welcome=1 if from_welcome else None,
+                ))
             save_application(application, grant, request.form.to_dict(), current_user, submit=submitting)
         except GrantInputError as exc:
             db.session.rollback()
@@ -1028,9 +1097,20 @@ def cbo_grant_application(grant_id):
         else:
             if submitting:
                 _notify_funder_of_application(application, cbo, grant)
-                return redirect(url_for('main.cbo_grant_application', grant_id=grant.id, sent=1))
+                # The answers themselves update the profile before the browser
+                # is allowed to wait. Gemini reads the same application after
+                # the confirmation page is already on its way.
+                parsed = _record_application_on_profile(cbo, application)
+                _schedule_grant_profile_parse(cbo.id, grant.id, application.id)
+                return redirect(url_for(
+                    'main.cbo_grant_application',
+                    grant_id=grant.id,
+                    sent=1,
+                    parsed=1 if parsed else None,
+                    welcome=1 if from_welcome else None,
+                ))
             flash('Draft saved. You can come back and finish it any time before the deadline.', 'success')
-            return redirect(url_for('main.cbo_grant_application', grant_id=grant.id))
+            return redirect(url_for('main.cbo_grant_application', grant_id=grant.id, welcome=1 if from_welcome else None))
 
     serialized = serialize_application(application) if application.id else {
         'status': 'draft', 'status_label': 'Not started', 'editable': True,
@@ -1056,8 +1136,155 @@ def cbo_grant_application(grant_id):
         questions=application_questions(grant),
         funder_on_platform=bool(grant.funder and grant.funder.is_funder),
         just_sent=request.args.get('sent') == '1' and serialized.get('status') == GrantApplication.STATUS_SUBMITTED,
+        profile_parsed=request.args.get('parsed') == '1',
+        from_welcome=from_welcome,
         draft_seed=_grant_draft_seed(cbo, grant, current_user, autodraft=application.id is None),
     )
+
+
+class _GrantNarrativeSource:
+    """Filename the narrative merge records. This is not a bookkeeping upload."""
+
+    def __init__(self, filename: str):
+        self.id = None
+        self.original_filename = filename
+
+
+def _record_application_on_profile(cbo: CBO, application: GrantApplication) -> bool:
+    """Write the submitted answers onto the profile without calling Gemini."""
+    profile = _safe_json(cbo.ai_profile_json) or {}
+    if not _fold_application_into_profile(profile, application, None):
+        return False
+    cbo.ai_profile_json = json.dumps(profile, default=str)
+    _apply_profile_fields(cbo, profile)
+    db.session.add(cbo)
+    db.session.commit()
+    return True
+
+
+def _schedule_grant_profile_parse(cbo_id: int, grant_id: int, application_id: int) -> None:
+    app = current_app._get_current_object()
+    threading.Thread(
+        target=_parse_grant_application_in_background,
+        args=(app, cbo_id, grant_id, application_id),
+        name=f'grant-profile-{application_id}',
+        daemon=True,
+    ).start()
+
+
+def _parse_grant_application_in_background(app, cbo_id: int, grant_id: int, application_id: int) -> None:
+    """Enrich the profile from the application after the sender has already moved on."""
+    with app.app_context():
+        try:
+            cbo = db.session.get(CBO, cbo_id)
+            grant = db.session.get(GrantOpportunity, grant_id)
+            application = db.session.get(GrantApplication, application_id)
+            if cbo is None or grant is None or application is None:
+                return
+            filename = f'grant-application-{grant.id}.txt'
+            payload = extract_narrative_profile(
+                grant_application_document(cbo, grant, application),
+                filename,
+                cbo,
+                timeout_seconds=25,
+                max_output_tokens=4096,
+            )
+            if not narrative_payload_has_content(payload):
+                return
+            _merge_narrative_profile_facts(cbo, payload, _GrantNarrativeSource(filename))
+            profile = _safe_json(cbo.ai_profile_json) or {}
+            if _fold_application_into_profile(profile, application, payload):
+                cbo.ai_profile_json = json.dumps(profile, default=str)
+                _apply_profile_fields(cbo, profile)
+            db.session.add(cbo)
+            db.session.commit()
+        except NarrativeProfileError as exc:
+            current_app.logger.warning('Grant application parse failed for CBO %s: %s', cbo_id, exc)
+            db.session.rollback()
+        except Exception:
+            current_app.logger.exception('Grant application parse failed for CBO %s', cbo_id)
+            db.session.rollback()
+        finally:
+            db.session.remove()
+
+
+def _fold_application_into_profile(profile: dict, application: GrantApplication, payload: dict | None) -> bool:
+    """Fill profile gaps from the parser, then from the answers themselves."""
+    changed = False
+    payload = payload if isinstance(payload, dict) else {}
+    answers = {}
+    try:
+        raw_answers = json.loads(application.answers_json or '{}')
+    except (TypeError, ValueError):
+        raw_answers = {}
+    if isinstance(raw_answers, dict):
+        answers = {str(key): str(value or '').strip() for key, value in raw_answers.items()}
+
+    headline = str(payload.get('headline') or '').strip()
+    summary = str(payload.get('summary') or answers.get('summary') or '').strip()
+    if headline and not str(profile.get('tagline') or '').strip():
+        profile['tagline'] = headline
+        changed = True
+
+    narrative = profile.get('narrative_profile')
+    if not isinstance(narrative, dict):
+        narrative = {}
+        profile['narrative_profile'] = narrative
+    programs = narrative.get('programs') if isinstance(narrative.get('programs'), list) else []
+    project = str(application.project_title or '').strip()
+    if project and not programs:
+        narrative['programs'] = [{
+            'key': program_key(project),
+            'name': project,
+            'description': summary,
+            'beneficiaries': answers.get('reach', ''),
+            'status': 'planned',
+            'source': 'manual',
+        }]
+        programs = narrative['programs']
+        changed = True
+
+    flagship_title = ''
+    flagship_summary = summary
+    if programs and isinstance(programs[0], dict):
+        flagship_title = str(programs[0].get('name') or '').strip()
+        flagship_summary = flagship_summary or str(programs[0].get('description') or '').strip()
+    elif project:
+        flagship_title = project
+    if flagship_title and not profile.get('flagship_project'):
+        stats = []
+        if application.amount_requested:
+            stats.append({
+                'label': 'Amount requested',
+                'value': format_money(application.amount_requested, application.currency),
+            })
+        profile['flagship_project'] = {'title': flagship_title, 'summary': flagship_summary, 'stats': stats}
+        changed = True
+
+    metrics = payload.get('quantified_metrics') if isinstance(payload.get('quantified_metrics'), list) else []
+    if metrics and not profile.get('quantified_impact'):
+        profile['quantified_impact'] = [
+            {
+                'metric_value': str(metric.get('value') or '').strip(),
+                'metric_unit': str(metric.get('unit') or '').strip(),
+                'description': str(metric.get('label') or metric.get('context') or '').strip(),
+                'icon_hint': 'users' if metric.get('category') == 'reach' else 'chart-up',
+            }
+            for metric in metrics[:4]
+            if isinstance(metric, dict) and str(metric.get('value') or '').strip()
+        ]
+        changed = bool(profile['quantified_impact']) or changed
+
+    budget = answers.get('budget', '')
+    if budget and not profile.get('financial_overview_cards') and not profile.get('financial_data'):
+        profile['financial_overview_cards'] = [{
+            'label': 'How funds would be spent',
+            'value': budget[:180],
+            'detail': budget,
+        }]
+        profile['financial_data'] = {'operational_model': budget[:500]}
+        changed = True
+    return changed
 
 
 @main_bp.route('/cbo-grants/applications')
@@ -1179,6 +1406,58 @@ def funder_grant_applications(grant_id):
     )
 
 
+def _grant_page_row(grant: GrantOpportunity) -> dict:
+    applications = [item for item in grant.applications if item.status != GrantApplication.STATUS_DRAFT]
+    return dict(
+        serialize_grant(grant),
+        application_count=len(applications),
+        new_count=sum(1 for item in applications if item.status == GrantApplication.STATUS_SUBMITTED),
+        reviewing_count=sum(1 for item in applications if item.status == GrantApplication.STATUS_REVIEWING),
+        awarded_count=sum(1 for item in applications if item.status == GrantApplication.STATUS_AWARDED),
+        declined_count=sum(1 for item in applications if item.status == GrantApplication.STATUS_DECLINED),
+        field_count=len(application_questions(grant)),
+    )
+
+
+def _posted_grant_form() -> dict:
+    form = request.form.to_dict()
+    form['interest_areas'] = request.form.getlist('interest_areas')
+    for key in ('field_label', 'field_type', 'field_hint', 'field_options', 'field_required', 'field_key'):
+        form[key] = request.form.getlist(key)
+    return form
+
+
+def _apply_uploaded_grant_form(form: dict, upload) -> dict:
+    """When a file is posted with the call, read it and fill anything left blank."""
+    if upload is None or not upload.filename or form.get('application_mode') == 'uploaded':
+        return form
+    try:
+        parsed, stored = ingest_uploaded_grant_form(current_user, upload)
+    except GrantFormReadError as exc:
+        raise GrantInputError(str(exc)) from exc
+    public = public_parse(parsed)
+    for key in ('title', 'summary', 'eligibility', 'amount_min', 'amount_max', 'currency', 'deadline', 'regions'):
+        if not str(form.get(key) or '').strip() and public.get(key):
+            form[key] = public[key]
+    if not form.get('interest_areas'):
+        form['interest_areas'] = public.get('interest_areas') or []
+    form['application_mode'] = 'uploaded'
+    form['form_filename'] = stored.get('filename') or public.get('form_filename') or ''
+    form['form_storage_json'] = json.dumps({
+        'storage_backend': stored.get('storage_backend') or '',
+        'stored_path': stored.get('stored_path') or '',
+        'storage_bucket': stored.get('storage_bucket') or '',
+        'storage_object_path': stored.get('storage_object_path') or '',
+    })
+    form['field_key'] = [field['key'] for field in public['fields']]
+    form['field_label'] = [field['label'] for field in public['fields']]
+    form['field_type'] = [field['type'] for field in public['fields']]
+    form['field_hint'] = [field['hint'] for field in public['fields']]
+    form['field_options'] = [', '.join(field['options']) for field in public['fields']]
+    form['field_required'] = ['yes' if field['required'] else 'no' for field in public['fields']]
+    return form
+
+
 def _funder_grant_page_context(form_values: dict | None = None) -> dict:
     grants = (
         GrantOpportunity.query
@@ -1196,15 +1475,14 @@ def _funder_grant_page_context(form_values: dict | None = None) -> dict:
         {'id': cbo.id, 'name': cbo.name, 'location': cbo.location or ''}
         for cbo in _visible_cbo_query().order_by(CBO.name.asc()).all()
     ]
+    grants = [_grant_page_row(grant) for grant in grants]
+    parsed_fields = []
+    if (form_values or {}).get('application_mode') == 'uploaded':
+        parsed_fields = fields_from_post(form_values)
     return {
-        'grants': [
-            dict(
-                serialize_grant(grant),
-                application_count=sum(1 for item in grant.applications if item.status != GrantApplication.STATUS_DRAFT),
-                new_count=sum(1 for item in grant.applications if item.status == GrantApplication.STATUS_SUBMITTED),
-            )
-            for grant in grants
-        ],
+        'grants': grants,
+        'active_grants': [grant for grant in grants if grant['is_open']],
+        'parsed_fields': parsed_fields,
         'awards': [
             {
                 'id': award.id,
@@ -1230,21 +1508,53 @@ def funder_grants():
     ensure_funder_profile(current_user)
     if request.method == 'POST':
         action = request.form.get('action') or 'post_grant'
-        form = request.form.to_dict()
-        form['interest_areas'] = request.form.getlist('interest_areas')
+        form = _posted_grant_form()
         try:
             if action == 'record_award':
                 award = record_grant_award(current_user, form)
                 flash(f'Recorded your grant to {award.cbo.name}. It now shows in the funding network.', 'success')
             else:
+                upload = request.files.get('grant_form')
+                form = _apply_uploaded_grant_form(form, upload)
                 grant = save_grant_opportunity(current_user, form)
-                flash(f'"{grant.title}" is open. Matching organisations will see it in their grants feed.', 'success')
+                if grant.application_mode == 'uploaded' and grant.form_filename:
+                    flash(
+                        f'"{grant.title}" is open. Its questions were taken from {grant.form_filename}, and matching organisations can apply with that form.',
+                        'success',
+                    )
+                else:
+                    flash(f'"{grant.title}" is open. Matching organisations will see it in their grants feed.', 'success')
         except GrantInputError as exc:
             db.session.rollback()
             flash(str(exc), 'danger')
             return render_template('funder_grants.html', **_funder_grant_page_context(form if action != 'record_award' else None))
         return redirect(url_for('main.funder_grants'))
     return render_template('funder_grants.html', **_funder_grant_page_context())
+
+
+@main_bp.route('/funder/grants/parse-form', methods=['POST'])
+@login_required
+def parse_funder_grant_form():
+    _require_funder()
+    upload = request.files.get('grant_form')
+    if upload is None or not upload.filename:
+        return jsonify({'ok': False, 'error': 'Choose a grant form to read.'}), 400
+    try:
+        parsed, stored = ingest_uploaded_grant_form(current_user, upload)
+    except GrantFormReadError as exc:
+        return jsonify({'ok': False, 'error': str(exc)}), 400
+    payload = public_parse(parsed)
+    payload.update(
+        ok=True,
+        form_filename=stored.get('filename') or payload.get('form_filename') or '',
+        form_storage_json=json.dumps({
+            'storage_backend': stored.get('storage_backend') or '',
+            'stored_path': stored.get('stored_path') or '',
+            'storage_bucket': stored.get('storage_bucket') or '',
+            'storage_object_path': stored.get('storage_object_path') or '',
+        }),
+    )
+    return jsonify(payload)
 
 
 @main_bp.route('/funder/grants/<int:grant_id>/status', methods=['POST'])
@@ -1369,6 +1679,7 @@ def marketplace_messages():
         'marketplace_messages.html',
         message_threads=message_threads,
         active_message_thread=active_message_thread,
+        saved_cards=_saved_cbo_cards_for_user(current_user),
     )
 
 
@@ -3340,7 +3651,7 @@ def api_toggle_saved_cbo(slug):
         'saved': saved,
         'message': message,
         'saved_count': SavedCBO.query.filter_by(user_id=current_user.id).count(),
-        'saved_page_url': url_for('main.saved_cbos'),
+        'saved_page_url': url_for('main.marketplace_messages', _anchor='saved'),
     })
 
 
@@ -4195,6 +4506,34 @@ def _success_story_text(value) -> str:
     if isinstance(value, dict):
         return str(value.get('summary') or value.get('quote') or '').strip()
     return str(value or '').strip()
+
+
+def _success_story_record(value) -> dict:
+    """Stories are usually {title, summary, quote}. Some profiles store plain text."""
+    if isinstance(value, dict):
+        return value
+    text = str(value or '').strip()
+    if not text:
+        return {}
+    return {
+        'title': 'Success Story',
+        'summary': text,
+        'quote': '',
+    }
+
+
+def _flagship_project_record(value) -> dict:
+    """Flagship projects are usually {title, summary, stats}. Some profiles store plain text."""
+    if isinstance(value, dict):
+        return value
+    text = str(value or '').strip()
+    if not text:
+        return {}
+    return {
+        'title': text,
+        'summary': '',
+        'stats': [],
+    }
 
 
 def _latest_provisioned_intake_response(cbo: CBO) -> GoogleFormResponse | None:
@@ -5066,7 +5405,7 @@ def _refresh_cbo_operational_profile(
     )
 
     total_score, score_rationale = _default_social_impact_score(bookkeeping_context, intake_context, financial_candidates)
-    success_story = dict(profile.get('success_story') or {})
+    success_story = _success_story_record(profile.get('success_story'))
     if intake_context.get('anecdotal_story'):
         success_story = {
             'title': str(success_story.get('title') or 'Community Story').strip(),
@@ -5098,7 +5437,7 @@ def _refresh_cbo_operational_profile(
         ])
         governance_note = ' '.join(governance_bits[:2]) or 'Leadership and governance details are being assembled from intake responses and operational records.'
 
-    flagship_project = dict(profile.get('flagship_project') or {})
+    flagship_project = _flagship_project_record(profile.get('flagship_project'))
     if not flagship_project:
         if intake_context.get('milestones'):
             flagship_project = {
@@ -5293,6 +5632,8 @@ def _with_hydrated_narrative(profile: dict) -> dict:
         return {}
 
     hydrated = dict(profile)
+    hydrated['success_story'] = _success_story_record(hydrated.get('success_story'))
+    hydrated['flagship_project'] = _flagship_project_record(hydrated.get('flagship_project'))
     narrative = hydrated.get('narrative_profile')
     if not isinstance(narrative, dict):
         narrative = {}
@@ -5470,7 +5811,7 @@ def _contact_redirect_target(cbo: CBO, sender_role: str, thread: CBOContactThrea
     if sender_role == 'funder' and return_to == 'marketplace':
         return url_for('main.marketplace')
     if sender_role == 'funder' and return_to == 'saved-cbos':
-        return url_for('main.saved_cbos', _anchor=f'contact-{cbo.slug}')
+        return url_for('main.marketplace_messages', _anchor=f'contact-{cbo.slug}')
     if sender_role == 'cbo' and return_to == 'inbox':
         return url_for('main.cbo_inbox', thread=thread.id) if thread else url_for('main.cbo_inbox')
     if sender_role == 'cbo' and return_to == 'developer':
@@ -6717,8 +7058,8 @@ def _merge_google_form_profile(cbo: CBO, answer_lookup: dict[str, dict], respons
     profile = _safe_json(cbo.ai_profile_json)
     leadership = dict(profile.get('leadership') or {})
     financial_data = dict(profile.get('financial_data') or {})
-    flagship_project = dict(profile.get('flagship_project') or {})
-    success_story = dict(profile.get('success_story') or {})
+    flagship_project = _flagship_project_record(profile.get('flagship_project'))
+    success_story = _success_story_record(profile.get('success_story'))
 
     summary = _collect_intake_summary(answer_lookup)
     submitter_name = summary.get('submitter_name') or ''

@@ -6,7 +6,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{% block title %}Kumbu Connect{% endblock %}</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}?v=20261208k">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}?v=20261208m">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
@@ -32,8 +32,7 @@
           {% else %}
             {% if current_user.has_role('funder') %}
               <a href="{{ url_for('main.marketplace') }}"{% if request.endpoint == 'main.marketplace' %} class="is-current" aria-current="page"{% endif %}>Marketplace</a>
-              <a href="{{ url_for('main.marketplace_messages') }}"{% if request.endpoint == 'main.marketplace_messages' %} class="is-current" aria-current="page"{% endif %}>Messages</a>
-              <a href="{{ url_for('main.saved_cbos') }}" id="nav-saved-cbos"{% if request.endpoint == 'main.saved_cbos' %} class="is-current" aria-current="page"{% endif %}>Saved CBOs</a>
+              <a href="{{ url_for('main.marketplace_messages') }}" id="nav-saved-cbos"{% if request.endpoint in ('main.marketplace_messages', 'main.saved_cbos') %} class="is-current" aria-current="page"{% endif %}>Messages</a>
               <a href="{{ url_for('main.funder_grants') }}"{% if request.endpoint == 'main.funder_grants' %} class="is-current" aria-current="page"{% endif %}>Grant calls</a>
             {% endif %}
             {% if current_user.has_role('cbo') and current_user.cbo_id %}
@@ -46,7 +45,7 @@
           <span class="nav-account-break" aria-hidden="true"></span>
           {% set funder_nav_profile = current_user.has_role('funder') and not has_developer_access %}
           {% if funder_nav_profile %}
-          <a href="{{ url_for('main.funder_profile') }}" class="nav-user{% if request.endpoint == 'main.funder_profile' %} is-current{% endif %}"{% if request.endpoint == 'main.funder_profile' %} aria-current="page"{% endif %} aria-label="{{ current_user.nav_display_name }} funder profile" title="Funder profile">
+          <a href="{{ url_for('main.funder_profile') }}" class="nav-user{% if request.endpoint in ('main.funder_profile', 'main.funder_welcome') %} is-current{% endif %}"{% if request.endpoint in ('main.funder_profile', 'main.funder_welcome') %} aria-current="page"{% endif %} aria-label="{{ current_user.nav_display_name }} funder profile" title="Funder profile">
           {% else %}
           <span class="nav-user">
           {% endif %}

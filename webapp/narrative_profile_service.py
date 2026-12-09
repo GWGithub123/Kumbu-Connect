@@ -395,7 +395,14 @@ def looks_like_narrative_document(document_text: str) -> bool:
     return len(words) >= 120
 
 
-def extract_narrative_profile(document_text: str, filename: str, cbo) -> dict:
+def extract_narrative_profile(
+    document_text: str,
+    filename: str,
+    cbo,
+    *,
+    timeout_seconds: int | None = None,
+    max_output_tokens: int | None = None,
+) -> dict:
     api_key = _gemini_api_key()
     if not api_key:
         raise NarrativeProfileError('Gemini_API_Key is not configured.')
@@ -404,9 +411,11 @@ def extract_narrative_profile(document_text: str, filename: str, cbo) -> dict:
     if not text:
         raise NarrativeProfileError('No readable text was found in this document.')
 
+    timeout = _request_timeout() if timeout_seconds is None else int(timeout_seconds)
+    output_tokens = _max_output_tokens() if max_output_tokens is None else int(max_output_tokens)
     client = genai.Client(
         api_key=api_key,
-        http_options=types.HttpOptions(timeout=max(1000, _request_timeout() * 1000)),
+        http_options=types.HttpOptions(timeout=max(1000, timeout * 1000)),
     )
 
     prompt = (
@@ -423,7 +432,7 @@ def extract_narrative_profile(document_text: str, filename: str, cbo) -> dict:
             contents=[types.Part.from_text(text=prompt)],
             config=types.GenerateContentConfig(
                 temperature=0,
-                max_output_tokens=_max_output_tokens(),
+                max_output_tokens=output_tokens,
                 system_instruction=SYSTEM_PROMPT,
                 response_mime_type='application/json',
                 response_json_schema=NARRATIVE_OUTPUT_SCHEMA,

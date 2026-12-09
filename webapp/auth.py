@@ -10,6 +10,7 @@ from flask import Blueprint, current_app, flash, redirect, render_template, requ
 from flask_login import current_user, login_required, login_user, logout_user
 from google_auth_oauthlib.flow import Flow
 
+from .cbo_signup import seed_cbo_signup
 from .models import CBO, GoogleFormResponse, User, db
 
 
@@ -362,6 +363,18 @@ def _login_redirect_target(user: User) -> str:
     return default_target
 
 
+def _redirect_new_account(user: User, *, role: str, cbo: CBO | None = None):
+    """Send a brand-new account through its setup screen before the rest of the app."""
+    if role == 'cbo' and cbo is not None:
+        session.pop('login_next', None)
+        _remember_signup_place(cbo)
+        return redirect(url_for('main.cbo_welcome'))
+    if role == 'funder' and user.has_role('funder'):
+        session.pop('login_next', None)
+        return redirect(url_for('main.funder_welcome'))
+    return redirect(_login_redirect_target(user))
+
+
 def _developer_redirect_target() -> str:
     return _safe_next_url(
         session.pop('developer_login_next', None),
@@ -391,6 +404,8 @@ def _clear_standard_google_session() -> None:
     session.pop('google_login_action', None)
     session.pop('google_register_role', None)
     session.pop('google_register_cbo_name', None)
+    session.pop('google_register_cbo_location', None)
+    session.pop('google_register_cbo_areas', None)
     session.pop('google_register_display_name', None)
 
 
@@ -583,6 +598,8 @@ def _standard_user_from_google_registration(
     requested_role: str = 'funder',
     requested_cbo_name: str = '',
     requested_display_name: str = '',
+    requested_cbo_location: str = '',
+    requested_cbo_areas: str = '',
 ) -> tuple[User, str]:
     email, google_name = _validated_google_identity(profile)
     role = _normalize_portal_role(requested_role) or 'funder'
@@ -610,6 +627,13 @@ def _standard_user_from_google_registration(
         if not cbo_name:
             raise RuntimeError('Organisation name is required for CBO registration with Google.')
         cbo = CBO(name=cbo_name, slug=_unique_cbo_slug(cbo_name))
+        seed_cbo_signup(
+            cbo,
+            location=requested_cbo_location,
+            focus_areas=requested_cbo_areas,
+            contact_name=display_name,
+            contact_email=email,
+        )
         db.session.add(cbo)
         db.session.flush()
 
@@ -737,6 +761,8 @@ def _render_register_page(
     prefill_email: str = '',
     prefill_display_name: str = '',
     prefill_cbo_name: str = '',
+    prefill_cbo_location: str = '',
+    prefill_cbo_areas: str = '',
     selected_role: str = 'funder',
     next_url: str = '',
 ):
@@ -746,6 +772,8 @@ def _render_register_page(
         prefill_email=prefill_email,
         prefill_display_name=prefill_display_name,
         prefill_cbo_name=prefill_cbo_name,
+        prefill_cbo_location=prefill_cbo_location,
+        prefill_cbo_areas=prefill_cbo_areas,
         selected_role=_normalize_portal_role(selected_role) or 'funder',
         next_url=next_url,
     )
@@ -951,15 +979,19 @@ def google_register_start():
     prefill_email = _normalize_email(request.form.get('email') or '')
     prefill_display_name = str(request.form.get('display_name') or '').strip()
     prefill_cbo_name = str(request.form.get('cbo_name') or '').strip()
+    prefill_cbo_location = str(request.form.get('cbo_location') or '').strip()
+    prefill_cbo_areas = str(request.form.get('cbo_areas') or '').strip()
     google_user = _user_google_login_context()
 
-    if role == 'cbo' and not prefill_cbo_name:
-        flash('Organisation name is required for CBO registration with Google.', 'danger')
+    if role == 'cbo' and not (prefill_cbo_name and prefill_cbo_location and prefill_cbo_areas):
+        flash('Organisation name, location, and areas of operation are required for CBO registration with Google.', 'danger')
         return _render_register_page(
             google_user=google_user,
             prefill_email=prefill_email,
             prefill_display_name=prefill_display_name,
             prefill_cbo_name=prefill_cbo_name,
+            prefill_cbo_location=prefill_cbo_location,
+            prefill_cbo_areas=prefill_cbo_areas,
             selected_role=role,
             next_url=session.get('login_next', ''),
         )
@@ -973,6 +1005,8 @@ def google_register_start():
             prefill_email=prefill_email,
             prefill_display_name=prefill_display_name,
             prefill_cbo_name=prefill_cbo_name,
+            prefill_cbo_location=prefill_cbo_location,
+            prefill_cbo_areas=prefill_cbo_areas,
             selected_role=role,
             next_url=session.get('login_next', ''),
         )
@@ -985,6 +1019,8 @@ def google_register_start():
     session['google_login_action'] = 'register'
     session['google_register_role'] = role
     session['google_register_cbo_name'] = prefill_cbo_name
+    session['google_register_cbo_location'] = prefill_cbo_location
+    session['google_register_cbo_areas'] = prefill_cbo_areas
     session['google_register_display_name'] = prefill_display_name
     session['google_login_code_verifier'] = flow.code_verifier
     session['google_login_state'] = state
@@ -999,6 +1035,8 @@ def google_login_callback():
     expected_email = str(session.get('google_login_email_hint') or '').strip()
     requested_role = _normalize_portal_role(session.get('google_register_role'))
     requested_cbo_name = str(session.get('google_register_cbo_name') or '').strip()
+    requested_cbo_location = str(session.get('google_register_cbo_location') or '').strip()
+    requested_cbo_areas = str(session.get('google_register_cbo_areas') or '').strip()
     requested_display_name = str(session.get('google_register_display_name') or '').strip()
     failure_redirect = url_for('auth.register') if google_action == 'register' else url_for(
         'auth.claim_account' if expected_email else 'auth.login',
@@ -1023,6 +1061,8 @@ def google_login_callback():
                 requested_role=requested_role or 'funder',
                 requested_cbo_name=requested_cbo_name,
                 requested_display_name=requested_display_name,
+                requested_cbo_location=requested_cbo_location,
+                requested_cbo_areas=requested_cbo_areas,
             )
         else:
             user = _standard_user_from_google_profile(
@@ -1051,14 +1091,33 @@ def google_login_callback():
     login_user(user, remember=True)
 
     if google_action == 'register':
-        if registration_outcome == 'created':
+        if registration_outcome == 'created' and requested_role == 'funder':
+            flash('Account created with Google. Add what you fund so the marketplace can rank organisations for you.', 'success')
+        elif registration_outcome == 'created':
             flash('Account created successfully with Google.', 'success')
         elif registration_outcome == 'activated':
             flash('Your pre-built CBO account is now active with Google sign-in.', 'success')
         else:
             flash('That Google account already has a Kumbu Connect profile. You were signed in instead.', 'info')
+        if registration_outcome == 'created':
+            created_cbo = user.cbo if requested_role == 'cbo' and user.has_role('cbo') and user.cbo_id else None
+            return _redirect_new_account(user, role=requested_role or 'funder', cbo=created_cbo)
 
     return redirect(_login_redirect_target(user))
+
+
+def _remember_signup_place(cbo: CBO) -> None:
+    """Best-effort map pin. Matching still works from the location text if this fails."""
+    if cbo is None or not str(cbo.location or '').strip():
+        return
+    try:
+        from .maps_service import ensure_cbo_geocoded
+        if ensure_cbo_geocoded(cbo):
+            db.session.add(cbo)
+            db.session.commit()
+    except Exception:
+        current_app.logger.exception('Could not place %s on the map after signup', getattr(cbo, 'id', None))
+        db.session.rollback()
 
 
 @auth_bp.route('/register', methods=['GET', 'POST'])
@@ -1074,6 +1133,8 @@ def register():
     prefill_email = _normalize_email(request.args.get('email') or request.form.get('email') or '')
     prefill_display_name = str(request.args.get('display_name') or request.form.get('display_name') or '').strip()
     prefill_cbo_name = str(request.args.get('cbo_name') or request.form.get('cbo_name') or '').strip()
+    prefill_cbo_location = str(request.args.get('cbo_location') or request.form.get('cbo_location') or '').strip()
+    prefill_cbo_areas = str(request.args.get('cbo_areas') or request.form.get('cbo_areas') or '').strip()
     selected_role = _normalize_portal_role(request.args.get('role') or request.form.get('role')) or 'funder'
 
     if request.method == 'POST':
@@ -1084,8 +1145,12 @@ def register():
         email = _normalize_email(request.form.get('email') or '')
         password = request.form.get('password') or ''
         cbo_name = str(request.form.get('cbo_name') or '').strip()
+        cbo_location = str(request.form.get('cbo_location') or '').strip()
+        cbo_areas = str(request.form.get('cbo_areas') or '').strip()
         prefill_display_name = display_name
         prefill_cbo_name = cbo_name
+        prefill_cbo_location = cbo_location
+        prefill_cbo_areas = cbo_areas
 
         if not display_name or not email or len(password) < 6:
             flash('Name, email, and a password with at least 6 characters are required.', 'danger')
@@ -1109,17 +1174,26 @@ def register():
             else:
                 cbo = None
                 if role == 'cbo':
-                    if not cbo_name:
-                        flash('Organisation name is required for CBO registration.', 'danger')
+                    if not cbo_name or not cbo_location or not cbo_areas:
+                        flash('Organisation name, location, and areas of operation are required.', 'danger')
                         return _render_register_page(
                             google_user=google_user,
                             prefill_email=email,
                             prefill_display_name=display_name,
                             prefill_cbo_name=cbo_name,
+                            prefill_cbo_location=cbo_location,
+                            prefill_cbo_areas=cbo_areas,
                             selected_role=role,
                             next_url=session.get('login_next', ''),
                         )
                     cbo = CBO(name=cbo_name, slug=_unique_cbo_slug(cbo_name))
+                    seed_cbo_signup(
+                        cbo,
+                        location=cbo_location,
+                        focus_areas=cbo_areas,
+                        contact_name=display_name,
+                        contact_email=email,
+                    )
                     db.session.add(cbo)
                     db.session.flush()
 
@@ -1137,8 +1211,11 @@ def register():
                 _set_active_role(role)
                 _set_auth_provider(None)
                 login_user(user, remember=True)
-                flash('Account created successfully.', 'success')
-                return redirect(_login_redirect_target(user))
+                if role == 'funder':
+                    flash('Account created. Next, add your organisation and the interests that should rank the marketplace.', 'success')
+                else:
+                    flash('Account created successfully.', 'success')
+                return _redirect_new_account(user, role=role, cbo=cbo)
 
         prefill_email = email
 
@@ -1147,6 +1224,8 @@ def register():
         prefill_email=prefill_email,
         prefill_display_name=prefill_display_name,
         prefill_cbo_name=prefill_cbo_name,
+        prefill_cbo_location=prefill_cbo_location,
+        prefill_cbo_areas=prefill_cbo_areas,
         selected_role=selected_role,
         next_url=session.get('login_next', ''),
     )

@@ -199,6 +199,11 @@ class Config:
         'CONTACT_UPLOAD_DIR',
         os.path.join(os.path.dirname(__file__), 'instance', 'contact_uploads'),
     ).strip()
+    GRANT_FORM_UPLOAD_DIR = os.environ.get(
+        'GRANT_FORM_UPLOAD_DIR',
+        os.path.join(os.path.dirname(__file__), 'instance', 'grant_form_uploads'),
+    ).strip()
+    GRANT_FORM_MAX_PAGES = int(os.environ.get('GRANT_FORM_MAX_PAGES', '12') or 12)
     PROGRAM_PHOTO_UPLOAD_DIR = os.environ.get(
         'PROGRAM_PHOTO_UPLOAD_DIR',
         os.path.join(os.path.dirname(__file__), 'instance', 'program_photos'),

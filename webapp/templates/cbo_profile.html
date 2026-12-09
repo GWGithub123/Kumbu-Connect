@@ -108,11 +108,27 @@
     {% set lbl_fin_reserves = _fin_lbls[3] %}
     {% set lead = profile.get('leadership', {}) %}
     {% set fp = profile.get('flagship_project', {}) %}
+    {% if fp is string %}
+      {% set fp = {'title': fp, 'summary': '', 'stats': []} %}
+    {% elif fp is not mapping %}
+      {% set fp = {} %}
+    {% endif %}
     {% if not fp and cbo.flagship_summary %}
       {% set fp = _safe_json_inline(cbo.flagship_summary) %}
     {% endif %}
+    {% if fp is not mapping %}
+      {% set fp = {} %}
+    {% endif %}
     {% set fin = profile.get('financial_data', {}) %}
+    {% if fin is not mapping %}
+      {% set fin = {} %}
+    {% endif %}
     {% set success = profile.get('success_story', {}) %}
+    {% if success is string %}
+      {% set success = {'title': 'Success Story', 'summary': success, 'quote': ''} %}
+    {% elif success is not mapping %}
+      {% set success = {} %}
+    {% endif %}
     {% set feedback_entries = community_feedback.feedback_entries|default([]) %}
     {% set featured_feedback = community_feedback.featured_quote or (feedback_entries[0] if feedback_entries else none) %}
     {# Embed labels as a DOM data element — readable from {% block scripts %} which has different scope #}
@@ -182,6 +198,9 @@
       </div>
       <div class="header-meta">
         <span><i class="fas fa-map-marker-alt"></i> <strong>Location:</strong> {{ profile.get('location', cbo.location) or '—' }}</span>
+        {% if profile.get('primary_contact') or profile.get('contact_email') %}
+        <span><i class="fas fa-user"></i> <strong>Contact:</strong> {{ profile.get('primary_contact') }}{% if profile.get('contact_email') %}{% if profile.get('primary_contact') %} · {% endif %}{{ profile.contact_email }}{% endif %}</span>
+        {% endif %}
         <span><i class="fas fa-building"></i> <strong>Type:</strong> {{ profile.get('org_type', cbo.org_type) }}</span>
         {% if profile.get('registration', {}).get('registration_status') %}
         <span><i class="fas fa-certificate"></i> <strong>Registration:</strong> {{ profile.registration.registration_status }}</span>

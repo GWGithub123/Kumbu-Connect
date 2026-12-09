@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Finish your funder profile — Kumbu Connect{% endblock %}
+
+{% block content %}
+{% set profile_photo = session.get('google_profile_picture_url') if session.get('auth_provider') == 'google' else '' %}
+<div class="container container--browse funder-workspace funder-profile-page funder-welcome-page">
+  <section class="funder-workspace-hero">
+    <div class="funder-profile-titleline">
+      {% if profile_photo %}
+        <img src="{{ profile_photo }}" alt="" class="funder-profile-hero__avatar" referrerpolicy="no-referrer">
+      {% else %}
+        <span class="funder-profile-hero__avatar funder-profile-hero__avatar--fallback" aria-hidden="true"><i class="fas fa-user-circle"></i></span>
+      {% endif %}
+      <div>
+        <p class="funder-workspace-hero__eyebrow">{% if profile.complete %}Funder profile{% else %}Step 2 of 2{% endif %}</p>
+        <h1>{% if profile.complete %}Review what you fund{% else %}Tell us what you fund{% endif %}</h1>
+      </div>
+    </div>
+    <div class="funder-workspace-hero__actions">
+      <button type="submit" form="funder-welcome-form" class="btn btn-primary"><i class="fas fa-arrow-right"></i> Save and continue</button>
+      <a href="{{ url_for('main.marketplace') }}" class="btn btn-outline">Skip for now</a>
+    </div>
+    <p class="funder-workspace-hero__lede">Your account for {{ current_user.nav_display_name }} is ready. Add the organisation, places, grant size, and interests below.<br>Marketplace ranking and match notes use only what you save here.</p>
+    {% if not profile.complete %}
+    <ol class="funder-welcome-steps" aria-label="Signup progress">
+      <li class="is-done"><span>1</span> Account</li>
+      <li class="is-current" aria-current="step"><span>2</span> Profile and interests</li>
+    </ol>
+    {% endif %}
+  </section>
+
+  <form id="funder-welcome-form" method="POST" class="funder-profile-form funder-profile-board">
+    {% include "_funder_profile_fields.html" %}
+    <div class="funder-profile-actions">
+      <button type="submit" class="btn btn-primary"><i class="fas fa-arrow-right"></i> Save and continue</button>
+      <a href="{{ url_for('main.marketplace') }}" class="btn btn-outline">Skip for now</a>
+    </div>
+  </form>
+</div>
+{% endblock %}
